@@ -21,19 +21,25 @@ official = [item for item in report["algorithms"] if item["status"] == "official
 missing = [item["name"] for item in report["algorithms"] if item["status"] == "missing"]
 findings = judgments(report)
 
-st.caption(
-    f"Same warehouse ({ENV_ID}), same budget ({TOTAL_ENV_STEPS:,} environment steps), "
-    f"and the same {EVAL_EPISODES} greedy evaluation episodes "
-    f"(seeds {EVAL_SEEDS[0]} to {EVAL_SEEDS[-1]}). "
-    f"Run seeds are {', '.join(str(seed) for seed in SEEDS)}. "
-    "Team return is the sum of the two robot rewards. "
-    "These bars use results/official: the first 100,000-step runs with the default settings, including REINFORCE. A retrained policy in results/final_runs replaces that algorithm when the search has chosen its settings. "
-    "The 1,000,000-step PPO run is extra evidence and is not a bar in these charts."
-)
+with st.container(border=True):
+    st.markdown("**How well did the trained robots deliver shelves?**")
+    st.write(
+        "Start with the overview to see which algorithm earned the most reward "
+        "and how often each team completed a delivery."
+    )
+    st.caption(
+        f"Each trained algorithm had {TOTAL_ENV_STEPS:,} training steps per run. "
+        "All algorithms were tested using the same evaluation seeds."
+    )
+
 
 def _training_section(runs):
     curves = [item for item in runs if item["training"] is not None and len(item["training"])]
-    st.subheader("A. Training performance")
+    st.subheader("How did reward change during training?")
+    st.caption(
+        "Read from left to right as training progresses. "
+        "The lines smooth out short-term changes so you can see the trend."
+    )
     if not curves:
         st.info(
             "No official run has a training log yet. Reward, the moving average, and the "
@@ -95,49 +101,67 @@ def _training_section(runs):
     ]
     loss_charts = [item for item in loss_charts if item is not None]
     if loss_charts:
-        columns = st.columns(len(loss_charts))
-        for column, (title, field) in zip(columns, loss_charts):
-            with column:
-                st.markdown(f"**{title}**")
-                series = loss_frame[["Environment steps", field, "Algorithm"]]
-                single = series["Algorithm"].nunique() == 1
-                st.line_chart(
-                    series,
-                    x="Environment steps",
-                    y=field,
-                    color=CHART_COLORS[series["Algorithm"].iloc[0]] if single else "Algorithm",
-                    height=260,
-                )
-        st.caption(
-            f"Policy loss and value loss are the mean across seeds {', '.join(str(seed) for seed in SEEDS)}."
-        )
+        with st.expander("Technical details: policy and value loss"):
+            columns = st.columns(len(loss_charts))
+            for column, (title, field) in zip(columns, loss_charts):
+                with column:
+                    st.markdown(f"**{title}**")
+                    series = loss_frame[["Environment steps", field, "Algorithm"]]
+                    single = series["Algorithm"].nunique() == 1
+                    st.line_chart(
+                        series,
+                        x="Environment steps",
+                        y=field,
+                        color=CHART_COLORS[series["Algorithm"].iloc[0]] if single else "Algorithm",
+                        height=260,
+                    )
+            st.caption(
+                f"Policy loss and value loss are the mean across seeds {', '.join(str(seed) for seed in SEEDS)}."
+            )
 
 
 def _metrics_section(runs, random_floor):
-    st.subheader("B. Performance metrics")
+    st.subheader("Compare results after training")
     st.caption(
-        "Average reward is the mean team return over every official evaluation episode. "
-        "Success rate is the share of those episodes with at least one delivery. "
-        "The random policy is the untrained floor on the same seeds, not a fourth learner."
+        "Higher is better in both charts. Random shows what happens when the "
+        "robots choose actions at random on the same evaluation seeds."
     )
+
     scored = _scored_frame(runs, random_floor)
-    episodes = _episode_frame(runs, random_floor)
-    reward_top = max(1.0, float(scored["Mean team return"].max()) if len(scored) else 1.0)
+    if scored.empty:
+        st.info("No evaluation results are available yet.")
+        return
+
+    reward_top = max(1.0, float(scored["Mean team return"].max()))
+
     left, right = st.columns(2)
     with left:
         with st.container(border=True):
-            st.markdown("**Average reward**")
+            st.markdown("**Average reward per run**")
+            st.caption("Points earned by both robots together, averaged across test runs.")
             st.altair_chart(
-                _bar(scored, "Mean team return", "Mean team return", reward_top, ".2f"),
+                _bar(scored, "Mean team return", "Average team reward", reward_top, ".2f"),
                 width="stretch",
             )
+
     with right:
         with st.container(border=True):
-            st.markdown("**Success rate**")
+            st.markdown("**Runs with a delivery**")
+            st.caption("Percentage of test runs with at least one successful delivery.")
             st.altair_chart(
                 _bar(scored, "Success rate", "Success rate", 1.0, ".0%", axis_format="%"),
                 width="stretch",
             )
+
+
+def _more_metrics(runs, random_floor):
+    st.subheader("Training time and reward spread")
+    scored = _scored_frame(runs, random_floor)
+    if scored.empty:
+        st.info("No evaluation results are available yet.")
+        return
+
+    episodes = _episode_frame(runs, random_floor)
     left, right = st.columns(2)
     with left:
         with st.container(border=True):
@@ -154,6 +178,7 @@ def _metrics_section(runs, random_floor):
                     _bar(timed, "Training minutes", "Minutes", None, ".1f"),
                     width="stretch",
                 )
+
     with right:
         with st.container(border=True):
             st.markdown("**Reward distribution**")
@@ -183,18 +208,18 @@ def _metrics_section(runs, random_floor):
                     .properties(height=280)
                 )
                 st.altair_chart(chart, width="stretch")
+
             st.caption(
-                "Each mark is one held-out episode. The box is the distribution across "
-                "those episodes for every finished run."
+                "Each box summarizes one algorithm's test runs. The middle line "
+                "shows the median, and the whiskers show the lowest and highest rewards."
             )
 
 
 def _comparison_section(report, runs):
-    st.subheader("C. Algorithm comparison")
+    st.subheader("Full results table")
     st.caption(
-        "Every row is held to the same environment, the same 100,000 environment steps, "
-        "the same three run seeds, and the same evaluation episodes. "
-        "Random did not train. It is the floor for the reward and success charts."
+        "Use this table for exact scores. Return std shows how much reward varies "
+        "between test runs. A dash means the value is unavailable or does not apply."
     )
     rows = []
     for item in report["algorithms"]:
@@ -255,13 +280,12 @@ def _comparison_section(report, runs):
 
 
 def _evaluation_section(findings):
-    st.subheader("D. Final evaluation")
+    st.subheader("What do the results show?")
     with st.container(horizontal=True):
-        _finding("Best-performing algorithm", findings["best_name"], findings["best_detail"])
+        _finding("Highest-performing saved result", findings["best_name"], findings["best_detail"])
         _finding("Most consistent algorithm", findings["consistent_name"], findings["consistent_detail"])
         _finding("Fastest training algorithm", findings["fastest_name"], findings["fastest_detail"])
-    with st.container(border=True):
-        st.markdown("**Overall conclusion**")
+    with st.expander("Read the overall conclusion"):
         st.write(findings["conclusion"])
 
 
@@ -436,7 +460,39 @@ if missing:
         icon=":material/info:",
     )
 
-_training_section(official)
-_metrics_section(official, report["random"])
-_comparison_section(report, official)
-_evaluation_section(findings)
+section = st.segmented_control(
+    "Results view",
+    ["Overview", "Training progress", "Detailed results"],
+    default="Overview",
+    required=True,
+    key="results_view",
+    width="stretch",
+)
+
+if section == "Overview":
+    _evaluation_section(findings)
+    _metrics_section(official, report["random"])
+elif section == "Training progress":
+    _training_section(official)
+else:
+    _comparison_section(report, official)
+    _more_metrics(official, report["random"])
+
+with st.expander("How the algorithms were compared"):
+    st.write(
+        f"All results use {ENV_ID}. Each trained algorithm gets "
+        f"{TOTAL_ENV_STEPS:,} environment steps per run. Training seeds are "
+        f"{', '.join(str(seed) for seed in SEEDS)}."
+    )
+    st.write(
+        f"The trained robots choose their best-scoring actions during evaluation. "
+        f"The protocol uses {EVAL_EPISODES} evaluation episodes "
+        f"(seeds {EVAL_SEEDS[0]} to {EVAL_SEEDS[-1]}). "
+        "Team return adds both robots' reward points within a run."
+    )
+    st.caption(
+        "The comparison uses saved results from results/official. "
+        "When a retrained policy with selected settings is available in "
+        "results/final_runs, it replaces that algorithm's default run. "
+        "The 1,000,000-step PPO run is additional evidence outside this comparison."
+    )

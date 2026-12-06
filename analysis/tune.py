@@ -1,7 +1,9 @@
 """Search each algorithm on three training seeds, then score the winner.
 
+
 The official 100,000-step runs stay where they are. This module does not
 replace them. For each algorithm it:
+
 
 1. Uses that algorithm's own 10 configurations. Trial 0 is the default.
 2. Trains every configuration on run seeds 0, 1, and 2.
@@ -13,14 +15,18 @@ replace them. For each algorithm it:
    the configuration. Run seeds stay inside SEEDS, so this step does not
    train on seeds 3, 4, or 5.
 
+
 Run from the project root:
+
 
     python -m analysis.tune
     python -m analysis.tune --algorithm sarsa --stage search
     python -m analysis.tune --algorithm ppo --stage final
 """
 
+
 from __future__ import annotations
+
 
 import argparse
 import csv
@@ -28,6 +34,7 @@ import json
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
+
 
 from algorithms.PPO.config import PPOSettings
 from algorithms.PPO.ppo import load_agent as load_ppo
@@ -45,9 +52,11 @@ from environment.config import EVAL_EPISODES, EVAL_EVERY_STEPS, EVAL_SEEDS, SEED
 from environment.environment import check_contract
 from shared.evaluation import evaluate
 
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = PROJECT_ROOT / "results" / "tuning"
 FINAL_RUNS = PROJECT_ROOT / "results" / "final_runs"
+
 
 # Away from training episode seeds and from EVAL_SEEDS.
 VALIDATION_SEED_START = 2_000_000
@@ -56,16 +65,21 @@ VALIDATION_SEEDS = tuple(range(VALIDATION_SEED_START, VALIDATION_SEED_START + 10
 FINAL_EVAL_SEEDS = EVAL_SEEDS[:5]
 
 
+
+
 def _load_qlearning(path):
     agent = QLearningAgent()
     agent.load(path)
     return agent
 
 
+
+
 def _load_sarsa(path):
     agent = SARSAAgent()
     agent.load(path)
     return agent
+
 
 # Trial 0 is the current default, so a tie can keep it. Each later trial
 # changes one setting. Ten trials, and the same keys on every row.
@@ -149,6 +163,8 @@ SEARCH = {
 }
 
 
+
+
 def trials_for(algorithm):
     """The algorithm's own trials. Trial 0 is its current default."""
     spec = SEARCH[algorithm]
@@ -160,6 +176,8 @@ def trials_for(algorithm):
     for values in product(*(grid[key] for key in keys)):
         trials.append({key: value for key, value in zip(keys, values)})
     return trials
+
+
 
 
 def run_search(algorithm, steps, run_seed, eval_episodes, output_dir, max_trials=None):
@@ -192,6 +210,8 @@ def run_search(algorithm, steps, run_seed, eval_episodes, output_dir, max_trials
         flush=True,
     )
     return payload
+
+
 
 
 def run_final(algorithm, steps, output_dir, eval_episodes=len(FINAL_EVAL_SEEDS)):
@@ -251,8 +271,11 @@ def run_final(algorithm, steps, output_dir, eval_episodes=len(FINAL_EVAL_SEEDS))
     return report
 
 
+
+
 def run_retrain(algorithm, search_dir, steps=TOTAL_ENV_STEPS, eval_episodes=EVAL_EPISODES):
     """Retrain the selected configuration on seeds 0, 1, and 2.
+
 
     The policies are written to results/final_runs. This does not replace
     results/official. The score uses the official evaluation episode seeds,
@@ -312,11 +335,15 @@ def run_retrain(algorithm, search_dir, steps=TOTAL_ENV_STEPS, eval_episodes=EVAL
     return report
 
 
+
+
 def _settings_ready(tuned):
     ready = _json_ready(tuned)
     if "hidden" in ready:
         ready["hidden"] = tuple(int(width) for width in ready["hidden"])
     return ready
+
+
 
 
 def _retrain_done(directory, checkpoint, steps, tuned):
@@ -340,9 +367,13 @@ def _retrain_done(directory, checkpoint, steps, tuned):
     return True
 
 
+
+
 def _score_saved(spec, path, episodes):
     agent = spec["load"](path)
     return evaluate(agent.act_greedy, episodes=episodes, seeds=EVAL_SEEDS[:episodes])
+
+
 
 
 def load_tuning(output_dir=DEFAULT_OUTPUT):
@@ -363,6 +394,8 @@ def load_tuning(output_dir=DEFAULT_OUTPUT):
     return algorithms
 
 
+
+
 def _check_search(algorithm, steps, run_seed, eval_episodes):
     if algorithm not in SEARCH:
         raise ValueError(f"unknown algorithm {algorithm!r}")
@@ -377,6 +410,8 @@ def _check_search(algorithm, steps, run_seed, eval_episodes):
     overlap = set(VALIDATION_SEEDS) & set(EVAL_SEEDS)
     if overlap:
         raise RuntimeError(f"validation seeds overlap the official evaluation seeds: {sorted(overlap)}")
+
+
 
 
 def _one_trial(spec, index, tuned, steps, validation, root):
@@ -438,6 +473,8 @@ def _one_trial(spec, index, tuned, steps, validation, root):
     return record
 
 
+
+
 def _trial_record(spec, index, steps, tuned, validation, per_seed, complete):
     returns = [float(row["team_return_mean"]) for row in per_seed]
     mean_return, spread = _mean_std(returns)
@@ -460,6 +497,8 @@ def _trial_record(spec, index, steps, tuned, validation, per_seed, complete):
     }
 
 
+
+
 def _mean_std(values):
     """Mean and sample standard deviation. One value has spread 0."""
     values = [float(value) for value in values]
@@ -472,11 +511,15 @@ def _mean_std(values):
     return mean, variance ** 0.5
 
 
+
+
 def _mean_or_none(values):
     numbers = [float(value) for value in values if value is not None]
     if not numbers:
         return None
     return sum(numbers) / len(numbers)
+
+
 
 
 def _public_score(score):
@@ -488,6 +531,8 @@ def _public_score(score):
         "blocked_forward_rate": float(score["blocked_forward_rate"]),
         "seeds": [int(seed) for seed in score["seeds"]],
     }
+
+
 
 
 def _training_totals(path):
@@ -502,6 +547,8 @@ def _training_totals(path):
     return reward, deliveries
 
 
+
+
 def _select(finished):
     """Highest mean validation return, then the smaller spread, then the earlier trial."""
     if not finished:
@@ -514,6 +561,8 @@ def _select(finished):
             int(record["trial"]),
         ),
     )
+
+
 
 
 def _selection_payload(name, best, steps, validation):
@@ -541,6 +590,8 @@ def _selection_payload(name, best, steps, validation):
             "defaults. The five final evaluation seeds are not used here."
         ),
     }
+
+
 
 
 def _write_trials(path, records):
@@ -576,11 +627,15 @@ def _write_trials(path, records):
             writer.writerow(row)
 
 
+
+
 def _flat_trial(record):
     flat = dict(record)
     for row in record.get("per_seed") or []:
         flat[f"seed_{int(row['seed'])}"] = row["team_return_mean"]
     return flat
+
+
 
 
 def _write_comparison(path, scores):
@@ -602,6 +657,8 @@ def _write_comparison(path, scores):
             )
 
 
+
+
 def _json_ready(tuned):
     ready = {}
     for key, value in tuned.items():
@@ -616,11 +673,15 @@ def _json_ready(tuned):
     return ready
 
 
+
+
 def _read_json(path):
     path = Path(path)
     if not path.is_file():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
 
 
 def _read_trials(path):
@@ -629,6 +690,8 @@ def _read_trials(path):
         return []
     with path.open(newline="", encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
+
+
 
 
 def main(argv=None):
@@ -648,6 +711,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args(argv)
 
+
     names = list(SEARCH) if args.algorithm == "all" else [args.algorithm]
     final_steps = args.steps if args.final_steps is None else args.final_steps
     if args.stage in ("search", "all"):
@@ -664,5 +728,10 @@ def main(argv=None):
     return load_tuning(args.output)
 
 
+
+
 if __name__ == "__main__":
     main()
+
+
+
