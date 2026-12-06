@@ -1,22 +1,28 @@
-"""Search results, the selected settings, and the held-out evaluation."""
+"""Show validation trials and held-out scores for saved tuning runs."""
+
 
 import pandas as pd
 import streamlit as st
 
+
 from analysis.tune import FINAL_EVAL_SEEDS, PROJECT_ROOT, VALIDATION_SEEDS, load_tuning
 from environment.config import SEEDS, TOTAL_ENV_STEPS
 
-SEPARATE = PROJECT_ROOT / "results" / "tuning_multiseed"
-LABELS = {
+
+FOLDERS = ("results/tuning", "results/tuning_multiseed")
+TRIAL_LABELS = {
     "trial": "Trial",
-    "team_return_mean": "Mean validation return",
-    "team_return_std": "Standard deviation",
+    "team_return_mean": "Average validation reward",
+    "team_return_std": "Reward standard deviation",
+    "success_rate": "Success rate",
+    "deliveries_mean": "Average deliveries",
+    "blocked_forward_rate": "Blocked forward rate",
+}
+DETAIL_LABELS = {
+    **TRIAL_LABELS,
     "seed_0": "Seed 0",
     "seed_1": "Seed 1",
     "seed_2": "Seed 2",
-    "success_rate": "Success rate",
-    "deliveries_mean": "Mean deliveries",
-    "blocked_forward_rate": "Blocked forward rate",
     "training_reward_sum": "Training reward",
     "training_deliveries": "Training deliveries",
     "alpha": "Step size",
@@ -32,190 +38,229 @@ LABELS = {
     "minibatch_size": "Minibatch size",
     "epochs": "Epochs",
     "clip_eps": "Clip range",
-    "selected": "Selected",
 }
-INTEGERS = {"trial", "training_deliveries", "minibatch_size", "epochs", "rollout_steps"}
-# seed columns are means, so they stay in NUMBERS.
-NUMBERS = {
-    "team_return_mean",
-    "team_return_std",
-    "seed_0",
-    "seed_1",
-    "seed_2",
-    "success_rate",
-    "deliveries_mean",
-    "blocked_forward_rate",
-    "training_reward_sum",
-    "alpha",
-    "gamma",
-    "epsilon_start",
-    "epsilon_min",
-    "learning_rate",
-    "entropy_coef_end",
-    "baseline_rate",
-    "clip_eps",
-}
+PERCENT_COLUMNS = ("Success rate", "Blocked forward rate")
 
-st.caption(
-    "Q-learning, SARSA, REINFORCE, and PPO each have 10 configurations. "
-    "Every configuration is trained on seeds 0, 1, and 2. "
-    "This page reads results/tuning_multiseed. "
-    f"The mean and standard deviation use validation seeds {VALIDATION_SEEDS[0]} to {VALIDATION_SEEDS[4]}. "
-    f"The selected policies are scored on episode seeds {FINAL_EVAL_SEEDS[0]} to {FINAL_EVAL_SEEDS[-1]}."
-)
+
 
 
 @st.cache_data(show_spinner="Reading the tuning logs", ttl=15, max_entries=2)
-def _tuning():
-    return load_tuning(SEPARATE)
+def _tuning(folder):
+    return load_tuning(PROJECT_ROOT / folder)
 
 
-def _setting_text(tuned):
-    parts = []
-    for key, value in tuned.items():
-        if isinstance(value, float):
-            shown = f"{value:g}"
-        elif isinstance(value, list):
-            shown = "x".join(str(item) for item in value)
-        else:
-            shown = str(value)
-        parts.append(f"{key}={shown}")
-    return ", ".join(parts)
 
 
-report = _tuning()
+def _table(frame):
+    st.dataframe(
+        frame,
+        hide_index=True,
+        width="stretch",
+        column_config={
+            column: st.column_config.NumberColumn(column, format="percent")
+            for column in PERCENT_COLUMNS if column in frame
+        },
+    )
+
+
+
+
+def _trial_table(frame, labels):
+    columns = [column for column in labels if column in frame]
+    return frame[["Selected", *columns]].rename(columns=labels)
+
+
+
+
+def _command(item, stage, folder):
+    return f"python -m analysis.tune --algorithm {item['key']} --stage {stage} --output {folder}"
+
+
+
+
+def _workflow(report):
+    st.subheader("Which results are ready to view?")
+    trials, selected, evaluated = st.columns(3)
+    trials.metric("Algorithms with saved trials", sum(bool(item["trials"]) for item in report), border=True)
+    selected.metric("Selected configurations", sum(bool(item["best"]) for item in report), border=True)
+    evaluated.metric("Final evaluations", f"{sum(bool(item['final']) for item in report)}/{len(report)}", border=True)
+    st.markdown("**Progress by algorithm**")
+    _table(pd.DataFrame([
+        {
+            "Algorithm": item["name"],
+            "Saved trial rows": len(item["trials"]),
+            "Selected trial": int(item["best"]["trial"]) if item["best"] else None,
+            "Final evaluation": "Available" if item["final"] else "Not available",
+        }
+        for item in report
+    ]))
+    with st.expander("How settings are selected"):
+        st.markdown(
+            "1. **Train a baseline.** Start with the algorithm's default settings.\n"
+            "2. **Try new settings.** Train each configuration on the same training seeds "
+            "and compare its score on validation episodes.\n"
+            "3. **Select a configuration.** Prefer higher average validation reward. "
+            "Use lower reward variation to break ties, then prefer the earlier trial.\n"
+            "4. **Test the selected policies.** Evaluate the saved policies on a separate "
+            "set of episodes."
+        )
+    with st.expander("Training and evaluation seeds"):
+        st.write(f"Initial training budget: {TOTAL_ENV_STEPS:,} environment steps.")
+        st.write(f"Training seeds: {', '.join(map(str, SEEDS))}.")
+        st.write(
+            f"The default search uses five validation episode seeds, starting at "
+            f"{VALIDATION_SEEDS[0]}. Final evaluation uses episode seeds "
+            f"{FINAL_EVAL_SEEDS[0]} to {FINAL_EVAL_SEEDS[-1]}."
+        )
+        st.caption("Trial 0 uses the default settings. Later trials change one setting at a time.")
+
+
+
+
+def _trials(report, folder):
+    st.subheader("Which settings performed best on validation?")
+    choice = st.selectbox("Algorithm", [item["name"] for item in report], key="tuning_algorithm_choice")
+    item = next(entry for entry in report if entry["name"] == choice)
+    if not item["trials"]:
+        st.info(f"No trial rows were found for {choice} in {folder}.")
+        with st.expander("How to run this search"):
+            st.caption("Run this from the folder that contains app.py.")
+            st.code(_command(item, "search", folder), language="bash")
+        return
+
+
+    frame = pd.DataFrame(item["trials"])
+    for column in DETAIL_LABELS.keys() & frame.columns:
+        if column not in {"hidden", "epsilon_schedule"}:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    best = item["best"]
+    frame["Selected"] = frame["trial"].eq(int(best["trial"])) if best else False
+    if best:
+        with st.container(border=True):
+            st.markdown(f"**Selected trial {int(best['trial'])}**")
+            st.write(f"Average validation reward: **{float(best['team_return_mean']):.2f}**")
+            seeds = best.get("run_seeds") or [
+                row["seed"] for row in (best.get("per_seed") or []) if "seed" in row
+            ]
+            if not seeds and best.get("run_seed") is not None:
+                seeds = [best["run_seed"]]
+            if seeds:
+                st.caption(f"Training seeds used: {', '.join(map(str, seeds))}.")
+            if best.get("steps") is not None:
+                st.caption(f"Training steps per seed: {int(best['steps']):,}.")
+            with st.expander("Selected settings"):
+                st.json(best["tuned"])
+    else:
+        st.info("Trials are available. A selected configuration has yet to be saved.")
+    st.caption("Average validation reward is the total reward from both robots, averaged over validation runs.")
+    _table(_trial_table(frame, TRIAL_LABELS))
+    with st.expander("See all trial settings and seed scores"):
+        _table(_trial_table(frame, DETAIL_LABELS))
+
+
+
+
+def _final_evaluation(report, folder):
+    st.subheader("How did the selected settings perform on new episodes?")
+    st.caption(
+        f"These evaluations use {len(FINAL_EVAL_SEEDS)} held-out episode seeds for "
+        "each training seed. The search uses separate validation episodes."
+    )
+    finished = [item for item in report if item["final"]]
+    if finished:
+        st.caption(
+            "A score of 0.00 is a saved test result. Check Success rate in the seed table "
+            "to see whether any test episodes had a delivery."
+        )
+        scores = pd.DataFrame([
+            {
+                "Algorithm": item["name"],
+                "Selected trial": int(item["final"]["trial"]),
+                "Average test reward": float(item["final"]["team_return_mean"]),
+                "Reward standard deviation": float(item["final"]["team_return_std"]),
+            }
+            for item in finished
+        ])
+        _table(scores)
+        for item in finished:
+            final = item["final"]
+            with st.expander(f"{item['name']} · Scores by training seed"):
+                rows = pd.DataFrame([
+                    {
+                        "Training seed": int(row["seed"]),
+                        "Team reward": float(row["team_return_mean"]),
+                        "Success rate": row["success_rate"],
+                        "Average deliveries": row["deliveries_mean"],
+                        "Blocked forward rate": float(row["blocked_forward_rate"]),
+                    }
+                    for row in final["per_seed"]
+                ])
+                _table(rows)
+                st.markdown("**Settings used in this evaluation**")
+                st.json(final["tuned"])
+
+
+    pending = [item for item in report if not item["final"]]
+    if pending:
+        st.info(
+            "Final evaluation results are missing for "
+            + ", ".join(item["name"] for item in pending)
+            + " in the selected folder."
+        )
+        with st.expander("How to generate the missing results"):
+            st.write("Run the commands below in the terminal from the folder that contains app.py.")
+            for item in pending:
+                st.markdown(f"**{item['name']}**")
+                if not item["best"]:
+                    st.caption("Run the search first to save a selected configuration and its trained policies.")
+                    st.code(_command(item, "search", folder), language="bash")
+                st.code(_command(item, "final", folder), language="bash")
+                st.caption(f"Expected result file: {folder}/{item['key']}/final.json")
+
+
+
+
+with st.container(border=True):
+    st.markdown("**Find better training settings for the warehouse robots**")
+    st.write(
+        "A hyperparameter is a setting chosen before training, such as the learning rate. "
+        "This page shows which settings were tried, which were selected, and how "
+        "the selected policies performed on separate test episodes."
+    )
+
+
+folder_col, refresh_col = st.columns([4, 1], vertical_alignment="bottom")
+with folder_col:
+    folder = st.selectbox(
+        "Results folder",
+        FOLDERS,
+        help="These folders store separate results. Select the folder used by your tuning command.",
+        key="tuning_results_folder",
+    )
+with refresh_col:
+    if st.button("Refresh results", width="stretch"):
+        _tuning.clear()
+
+
+report = _tuning(folder)
 section = st.segmented_control(
-    "Tuning section",
+    "What would you like to see?",
     ["Workflow", "Trials", "Final evaluation"],
     default="Workflow",
     key="tuning_section",
     required=True,
+    width="stretch",
 )
 
-if section == "Workflow":
-    st.dataframe(
-        pd.DataFrame(
-            [
-                {
-                    "Step": "1. Initial training",
-                    "What it uses": f"Protocol defaults, {TOTAL_ENV_STEPS:,} steps, seeds {', '.join(str(seed) for seed in SEEDS)}",
-                    "Score": "Official evaluation seeds, already saved",
-                },
-                {
-                    "Step": "2. Hyperparameter search",
-                    "What it uses": "10 configurations for that algorithm, each trained on seeds 0, 1, and 2",
-                    "Score": "Validation episodes, then the mean and standard deviation",
-                },
-                {
-                    "Step": "3. Select the winner",
-                    "What it uses": "Highest mean. A tie prefers the smaller standard deviation, then trial 0",
-                    "Score": f"Validation seeds {VALIDATION_SEEDS[0]} to {VALIDATION_SEEDS[4]}",
-                },
-                {
-                    "Step": "4. Final evaluation",
-                    "What it uses": "The three saved policies for the selected configuration",
-                    "Score": f"Episode seeds {FINAL_EVAL_SEEDS[0]} to {FINAL_EVAL_SEEDS[-1]}",
-                },
-            ]
-        ),
-        hide_index=True,
-        width="stretch",
-    )
-    st.caption(
-        "Q-learning and SARSA vary step size, discount, epsilon, and the epsilon schedule. "
-        "REINFORCE varies learning rate, discount, entropy, network size, and the baseline. "
-        "PPO varies learning rate, rollout length, minibatch size, epochs, clip range, entropy, and discount. "
-        "Trial 0 is that algorithm's current default. Each later trial changes one setting."
-    )
 
+if not report:
+    st.info("No algorithms are configured for tuning.")
+elif section == "Workflow":
+    _workflow(report)
 elif section == "Trials":
-    names = [item["name"] for item in report]
-    choice = st.segmented_control(
-        "Algorithm",
-        names,
-        default=names[0],
-        key="tuning_algorithm",
-        required=True,
-    )
-    item = next(entry for entry in report if entry["name"] == choice)
-    trials = item["trials"]
-    if not trials:
-        st.info(
-            f"No {choice} trial has been written yet. The search saves a row after each one finishes.",
-            icon=":material/info:",
-        )
-    else:
-        frame = pd.DataFrame(trials)
-        best = item["best"] or {}
-        selected_trial = int(best["trial"]) if best else -1
-        frame["selected"] = frame["trial"].astype(int).eq(selected_trial)
-        for column in list(frame.columns):
-            if column not in INTEGERS and column not in NUMBERS:
-                continue
-            converted = pd.to_numeric(frame[column], errors="coerce")
-            frame[column] = converted.astype("Int64") if column in INTEGERS else converted
-        order = [column for column in LABELS if column in frame.columns]
-        shown = frame[order].rename(columns=LABELS)
-        st.dataframe(
-            shown,
-            hide_index=True,
-            width="stretch",
-            column_config={
-                "Selected": st.column_config.CheckboxColumn("Selected"),
-                "Success rate": st.column_config.NumberColumn("Success rate", format="percent"),
-                "Blocked forward rate": st.column_config.NumberColumn("Blocked forward rate", format="percent"),
-            },
-        )
-        if best:
-            st.caption(
-                f"Selected trial {int(best['trial'])}: {best['tuned']}. "
-                f"Validation team return {float(best['team_return_mean']):.2f} "
-                f"after {int(best['steps']):,} steps on run seed {int(best['run_seed'])}."
-            )
+    _trials(report, folder)
+else:
+    _final_evaluation(report, folder)
 
-elif section == "Final evaluation":
-    finished = [item for item in report if item["final"]]
-    if not finished:
-        st.info(
-            "The retrained policies have not been scored on the official seeds yet.",
-            icon=":material/info:",
-        )
-    else:
-        with st.container(horizontal=True):
-            for item in finished:
-                final = item["final"]
-                st.metric(
-                    item["name"],
-                    f"{float(final['team_return_mean']):.2f}",
-                    border=True,
-                )
-        rows = []
-        for item in report:
-            final = item["final"]
-            if not final:
-                continue
-            for seed_row in final["per_seed"]:
-                rows.append(
-                    {
-                        "Algorithm": item["name"],
-                        "Run seed": int(seed_row["seed"]),
-                        "Team return": float(seed_row["team_return_mean"]),
-                        "Success rate": seed_row["success_rate"],
-                        "Mean deliveries": seed_row["deliveries_mean"],
-                        "Blocked forward rate": float(seed_row["blocked_forward_rate"]),
-                        "Settings": _setting_text(final["tuned"]),
-                    }
-                )
-        st.dataframe(
-            pd.DataFrame(rows),
-            hide_index=True,
-            width="stretch",
-            column_config={
-                "Success rate": st.column_config.NumberColumn("Success rate", format="percent"),
-                "Blocked forward rate": st.column_config.NumberColumn("Blocked forward rate", format="percent"),
-            },
-        )
-        st.caption(
-            "Each row is one training seed scored on the five held-out episode seeds. "
-            "The search did not use these episodes to choose the settings."
-        )
+
+

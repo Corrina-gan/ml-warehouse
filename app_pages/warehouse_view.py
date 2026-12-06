@@ -10,6 +10,7 @@ import streamlit as st
 from environment.config import ACTION_NAMES, MAX_STEPS, SEEDS
 from environment.environment import make_warehouse
 from shared.evaluation import seed_action_rng
+from shared.shelf_catalog import read_shelves
 from shared.task_features import attach_task
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -20,14 +21,7 @@ POLICY_FILES = {
     "PPO": ("ppo", "ppo.pt"),
 }
 
-ROBOT_COLORS = ("#ff8c00", "#1e88e5")
-FLOOR = "#f8f8f8"
-AISLE = "#e6e6e6"
-GRID = "#bebebe"
-SHELF = "#483d8b"
-REQUESTED = "#008080"
-GOAL = "#3c3c3c"
-FACING = "#141414"
+ROBOT_COLORS = ("#b9470f", "#205ab7")
 DIRECTION_NAMES = ("up", "down", "left", "right")
 # Degrees clockwise from up, in the same order.
 DIRECTION_ANGLES = (0, 180, 270, 90)
@@ -64,39 +58,24 @@ def show_warehouse():
         st.session_state["warehouse_runners"] = None
 
     with st.container(border=True):
-        st.subheader("B. Algorithm selection")
-        st.caption(
-            "The same episode plays twice: the left grid is the untrained policy, "
-            "and the right grid is the greedy policy after 100,000 steps."
-        )
-        st.segmented_control(
-            "Select algorithm",
-            ALGORITHMS,
-            key="warehouse_algorithm",
-            required=True,
-            width="stretch",
-            on_change=reset_view,
-            help="Before training samples the untrained policy. After training plays the saved greedy policy.",
-        )
-        st.segmented_control(
-            "Simulation speed",
-            SPEEDS,
-            key="warehouse_speed",
-            required=True,
-            width="stretch",
-            help="Slow, normal, and fast change how quickly the episode advances.",
-        )
-        with st.container(horizontal=True):
-            st.metric("Selected algorithm", st.session_state["warehouse_algorithm"], border=True)
-            st.metric("Simulation speed", st.session_state["warehouse_speed"], border=True)
-    st.number_input(
-        "Episode seed",
-        min_value=0,
-        max_value=99,
-        key="warehouse_seed",
-        on_change=reset_view,
-        help="The testing episode. Seed 0 is the sample episode.",
-    )
+        algorithm_col, speed_col, seed_col = st.columns([4, 2, 1.5])
+        with algorithm_col:
+            st.segmented_control(
+                "Algorithm", ALGORITHMS, key="warehouse_algorithm", required=True,
+                width="stretch", on_change=reset_view,
+                help="Before training samples the untrained policy. After training plays the saved greedy policy.",
+            )
+        with speed_col:
+            st.segmented_control(
+                "Playback speed", SPEEDS, key="warehouse_speed", required=True, width="stretch",
+                help="Changes how fast the replay runs on screen.",
+            )
+        with seed_col:
+            st.number_input(
+                "Episode seed", min_value=0, max_value=99, key="warehouse_seed",
+                on_change=reset_view,
+                help="Changes the starting robot positions and shelf requests for both panels.",
+            )
     algorithm = st.session_state["warehouse_algorithm"]
     checkpoint = _checkpoint(algorithm)
     if checkpoint is None:
@@ -142,7 +121,7 @@ def show_warehouse():
 
     playing = st.session_state["warehouse_playing"]
     step_now = int(st.session_state["warehouse_step"])
-    with st.container(horizontal=True):
+    with st.container(horizontal=True, border=True):
         st.button(
             "Play",
             type="primary",
@@ -251,34 +230,30 @@ def _step_once(length):
 def _draw(before, after, steps=0, seconds=0.0):
     """Both grids at the current step. With steps above 0 they play that many steps up to it."""
     length = _episode_length(before, after)
-    st.slider("Step", min_value=0, max_value=max(length, 1), key="warehouse_step")
-    step = min(int(st.session_state["warehouse_step"]), length)
-    st.subheader("C. Live simulation")
-    st.caption(
-        f"{st.session_state['warehouse_algorithm']}, episode seed {st.session_state['warehouse_seed']}, "
-        f"step {step} of {length}. "
-        f"{'Press play to run the episode. ' if length == 0 else ''}"
-        "Both grids start from that same seed. "
-        "Orange is robot 1. Blue is robot 2. The black mark is the direction they face."
+    st.slider(
+        "Replay step", min_value=0, max_value=max(length, 1), key="warehouse_step",
+        disabled=length == 0,
+        help="Scrub through steps that have already been recorded.",
     )
+    step = min(int(st.session_state["warehouse_step"]), length)
+    st.caption(f"Viewing step {step}" if length else "Step 0 · Press Play or Step to begin.")
     st.html(LEGEND)
     left, right = st.columns(2)
-    with left:
+    with left, st.container(border=True):
         _panel(
             "Before training",
             before,
             step,
-            "Untrained policy. Q-learning and SARSA pick an action at random. "
-            "PPO and REINFORCE sample the initial network.",
+            "Robots use the algorithm before it learns from training.",
             steps,
             seconds,
         )
-    with right:
+    with right, st.container(border=True):
         _panel(
-            "After training",
+            f"After training ({st.session_state['warehouse_algorithm']})",
             after,
             step,
-            f"Greedy policy after 100,000 steps, training seed {st.session_state.get('warehouse_train_seed', 0)}.",
+            "Robots choose actions using the saved model after 100,000 training steps.",
             steps,
             seconds,
         )
@@ -288,17 +263,23 @@ def _panel(title, episode, step, blurb, steps=0, seconds=0.0):
     frames = episode["frames"]
     frame = frames[step]
     total_reward, deliveries = _score_so_far(episode, step)
-    robot_1, robot_2 = frame["agents"]
     st.markdown(f"**{title}**")
     st.caption(blurb)
-    with st.container(horizontal=True):
-        st.metric("Reward", _count_text(total_reward), border=True)
-        st.metric("Deliveries", deliveries, border=True)
-    with st.container(horizontal=True):
-        st.metric("Robot 1", f"{robot_1['x']}, {robot_1['y']}", help="Column, row.", border=True)
-        st.metric("Robot 2", f"{robot_2['x']}, {robot_2['y']}", help="Column, row.", border=True)
     st.html(_image_html(render(episode["layout"], frame, frames[:step], steps, seconds), title))
-    st.caption(_frame_caption(frame))
+    shelf_ids = [
+        code for shelf, code in zip(frame["shelves"], _shelf_codes(frames[0]))
+        if _asked_for(shelf) and code
+    ]
+    reward, count, requests = st.columns(3)
+    reward.metric("Reward", _count_text(total_reward), border=True,
+                  help="Total reward points earned by both robots so far.")
+    count.metric("Shelves delivered", deliveries, border=True, help="Successful deliveries by both robots so far.")
+    with requests:
+        st.markdown("**Current requests**")
+        st.caption(", ".join(shelf_ids) or "None")
+    st.html(_robot_status(frame))
+    with st.expander("Robot actions and positions"):
+        st.caption(_frame_caption(frame))
 
 
 def _frame_caption(frame):
@@ -584,45 +565,89 @@ def _snapshot(warehouse, actions, rewards=None):
 
 # The picture is HTML, so the browser itself can move the robots between two
 # refreshes. Every part is one cell big, and --x and --y are its column and row.
-STYLE = (
-    f"<style>.wv {{ --aisle: {AISLE}; --grid: {GRID}; --floor: {FLOOR}; --goal: {GOAL}; "
-    f"--facing: {FACING}; --asked: {REQUESTED}; }}"
-    """
-.wv { position: relative; width: min(100%, 30rem); aspect-ratio: var(--c) / var(--r); overflow: hidden;
-  border-radius: .4rem; background: var(--aisle);
-  background-image: linear-gradient(var(--grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+STYLE = """
+<style>
+.wv-shell { padding: .85rem; border: 1px solid #dedcf0; border-radius: .65rem; background: #f2f0fb; }
+.wv-coordinate-frame { position: relative; width: min(100%, 30rem); margin: auto;
+  padding: 1.1rem 0 0 1.1rem; box-sizing: border-box; }
+.wv-label { position: absolute; color: #514c67; font: 600 .64rem/1 ui-monospace, monospace; }
+.wv-cols { position: absolute; top: 0; right: 0; left: 1.1rem; }
+.wv-cols .wv-label { left: calc((var(--index) + .5) * 100% / var(--c)); transform: translateX(-50%); }
+.wv-rows { position: absolute; top: 1.1rem; bottom: 0; left: 0; }
+.wv-rows .wv-label { top: calc((var(--index) + .5) * 100% / var(--r)); transform: translateY(-50%); }
+.wv { container-type: inline-size; position: relative; width: 100%; aspect-ratio: var(--c) / var(--r);
+  overflow: hidden; border: 1px solid #c8c4da; border-radius: .55rem; background-color: #ebe9f5;
+  background-image: linear-gradient(#d8d4e6 1px, transparent 1px),
+    linear-gradient(90deg, #d8d4e6 1px, transparent 1px);
   background-size: calc(100% / var(--c)) calc(100% / var(--r)); }
 .wv > * { position: absolute; box-sizing: border-box; width: calc(100% / var(--c)); height: calc(100% / var(--r));
   left: calc(var(--x) * 100% / var(--c)); top: calc(var(--y) * 100% / var(--r)); }
-.wv > .floor { background: var(--floor); border: solid var(--grid); border-width: 1px 0 0 1px; }
-.wv > .goal { background: var(--goal); transform: scale(.83); }
-.wv > .shelf { border-radius: 15%; }
-.wv > .robot { z-index: 2; filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff); }
-.wv > .robot > .body { position: absolute; inset: 15%; border-radius: 50%; background: var(--k);
-  box-shadow: 0 0 0 1px #0006; }
-.wv > .robot > .nose { position: absolute; left: 34%; top: 1%; width: 32%; height: 24%;
-  background: var(--facing); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-.wv > .plus { z-index: 4; display: flex; align-items: center; justify-content: center; border-radius: 50%;
-  background: var(--asked); color: #fff; font-weight: 700; font-size: 1.1rem; line-height: 1; }
-</style>"""
-)
-LEGEND = (
-    """<style>
-.wv-key { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; font-size: .875rem; opacity: .75; }
-.wv-key > span { display: inline-flex; align-items: center; gap: .45rem; }
-.wv-key i { display: grid; place-items: center; flex: none; width: 1.35rem; height: 1.35rem;
-  border-radius: 50%; color: #fff; font: 700 .6rem/1 sans-serif; }
-.wv-key b { width: .6rem; height: .6rem; border-radius: 15%; box-shadow: 0 0 0 .1rem #fff; }
-</style>"""
+.wv > .floor { background: #dcd8ed55; }
+.wv > .goal, .wv > .shelf { display: grid; place-items: center; border-radius: 16%; }
+.wv > .goal { transform: scale(.78); background: #202b3e; color: white; border-top: .11rem solid #f0b844;
+  box-shadow: 0 2px 2px #25203155; font: 800 calc(25cqw / var(--c))/1 system-ui; }
+.wv > .shelf { background: #5144c9; border: 1px solid #675ee4; box-shadow: inset 0 -3px #352a9c; }
+.wv > .shelf::before { content: ""; position: absolute; inset: 28% 13%; border-block: 1px solid #b4afff; }
+.wv .parcel { position: absolute; inset: -1px; display: grid; place-items: center;
+  border-radius: inherit; border: 1px solid #8b5319; outline: 1px dashed #087f78; outline-offset: 2px;
+  opacity: var(--parcel); background: linear-gradient(90deg, transparent 40%, #fff1b1 40% 60%, transparent 60%),
+    linear-gradient(155deg, #f5c065 65%, #ad6828 66%);
+  box-shadow: inset 0 -3px #864b1855; }
+.wv .parcel-label { padding: 8%; border-radius: 2px; color: white; background: #086760;
+  font: 800 calc(29cqw / var(--c))/1 ui-monospace, monospace; }
+.wv > .robot { z-index: 2; }
+.wv > .robot > .body { position: absolute; inset: 13% 12%; border-radius: 23%;
+  border: 1px solid #263345; background: linear-gradient(145deg, #ffffff45, transparent 60%), var(--k);
+  box-shadow: inset 0 -3px #16223566, 0 2px 2px #20263866; }
+.wv > .robot > .wheels { position: absolute; inset: 29% 4%; border-left: .14rem solid #202b3e;
+  border-right: .14rem solid #202b3e; border-radius: 22%; }
+.wv > .robot > .nose { position: absolute; left: 28%; right: 28%; top: 15%; height: 8%;
+  border-radius: 4px; background: #fff7d4; box-shadow: 0 0 3px #fff4a4; }
+.wv > .robot > .robot-label { position: absolute; inset: 0; display: grid; place-items: center;
+  color: white; text-shadow: 0 1px 2px #202b3e; font: 800 calc(30cqw / var(--c))/1 system-ui; }
+.wv > .plus { z-index: 4; display: grid; place-items: center; border-radius: 50%;
+  background: #087f78; color: #fff; font: 700 calc(36cqw / var(--c))/1 system-ui; }
+.wv-key, .wv-robots { display: flex; flex-wrap: wrap; gap: .45rem; color: #25243b; font-size: .75rem; }
+.wv-key { padding: .6rem .75rem; background: #f2f0fb; border: 1px solid #dedcf0; border-radius: .6rem; }
+.wv-key span, .wv-robots span { display: inline-flex; gap: .35rem; align-items: center; }
+.wv-key i, .wv-robots i { width: .7rem; height: .7rem; border-radius: 25%; background: var(--swatch); }
+.wv-robots span { flex: 1; justify-content: space-between; min-width: max-content; padding: .4rem .55rem;
+  border-radius: .4rem; background: var(--tint); }
+.wv-robots b { display: inline-flex; align-items: center; gap: .35rem; }
+</style>
+"""
+LEGEND = STYLE + (
     '<div class="wv-key">'
-    f'<span><i style="background:{ROBOT_COLORS[0]}"><b style="background:{REQUESTED}"></b></i>'
-    "carrying a requested shelf to a goal</span>"
-    f'<span><i style="background:{ROBOT_COLORS[0]}"><b style="background:{SHELF}"></b></i>'
-    "carrying a shelf nobody asks for: a delivered one goes back to storage</span>"
-    f'<span><i style="background:{REQUESTED}">+1</i>a delivery</span>'
-    "</div>"
+    '<span><i style="--swatch:#b9470f"></i>Robot 1</span>'
+    '<span><i style="--swatch:#205ab7"></i>Robot 2</span>'
+    '<span><i style="--swatch:#f5c065"></i>Gold parcel · requested shelf</span>'
+    '<span><i style="--swatch:#5144c9"></i>Purple · storage shelf</span>'
+    '<span><i style="--swatch:#202b3e"></i>GOAL · delivery dock</span>'
+    '<span>Light bar shows facing direction</span></div>'
 )
+
+
+@st.cache_data(show_spinner=False)
+def shelf_codes_by_cell():
+    return {(row["column"], row["row"]): row["code"] for row in read_shelves()}
+
+
+def _shelf_codes(opening_frame):
+    codes = shelf_codes_by_cell()
+    return [codes.get((shelf["x"], shelf["y"]), "") for shelf in opening_frame["shelves"]]
+
+
+def _robot_status(frame):
+    tints = ("#feecd5", "#deebff")
+    badges = []
+    for index, agent in enumerate(frame["agents"]):
+        direction = DIRECTION_NAMES[agent["dir"]]
+        load = " · Carrying" if agent["carrying"] else ""
+        badges.append(
+            f'<span style="--swatch:{ROBOT_COLORS[index]};--tint:{tints[index]}">'
+            f'<b><i></i>Robot {index + 1}</b>{agent["x"]}, {agent["y"]} · {direction}{load}</span>'
+        )
+    return f'{STYLE}<div class="wv-robots">{"".join(badges)}</div>'
 
 
 def _image_html(drawing, title):
@@ -630,7 +655,7 @@ def _image_html(drawing, title):
     return f'{STYLE}<div role="img" aria-label="{label}">{drawing}</div>'
 
 
-def render(layout, frame, before=(), steps=0, seconds=0.0):
+def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None):
     """The grid as HTML: floor, goals, shelves, and both robots.
 
     before holds every earlier frame of the episode, oldest first. With
@@ -657,11 +682,14 @@ def render(layout, frame, before=(), steps=0, seconds=0.0):
             if not aisle:
                 add("floor", x, y, [""])
     for x, y in layout["goals"]:
-        add("goal", x, y, [""])
+        add("goal", x, y, [""], "GOAL")
 
     for index, robot in enumerate(frame["agents"]):
         path = [earlier["agents"][index] for earlier in played]
         angles = _angles([point["dir"] for point in path])
+        label_rule, label_style = _motion([f"transform:rotate({-angle}deg)" for angle in angles], seconds)
+        if label_rule:
+            rules.append(label_rule)
         add(
             "robot",
             robot["x"],
@@ -671,13 +699,18 @@ def render(layout, frame, before=(), steps=0, seconds=0.0):
                 f"rotate({angle}deg)"
                 for point, angle in zip(path, angles)
             ],
-            '<div class="body"></div><div class="nose"></div>',
+            '<div class="wheels"></div><div class="body"></div><div class="nose"></div>'
+            f'<div class="robot-label" style="{label_style}">R{index + 1}</div>',
             f"--k:{ROBOT_COLORS[index]};",
         )
 
     # Shelves come after the robots, so a shelf stays in view while it is lifted or put down.
     loaded = [{(robot["x"], robot["y"]) for robot in earlier["agents"] if robot["carrying"]} for earlier in played]
+    opening = before[0] if before else frame
+    codes = _shelf_codes(opening) if target_code is None else None
     for index, shelf in enumerate(frame["shelves"]):
+        code = codes[index] if codes is not None else target_code if shelf.get("highlight") else ""
+        parcel_label = f'<span class="parcel-label">{escape(code)}</span>' if code else ""
         path = [earlier["shelves"][index] for earlier in played]
         add(
             "shelf",
@@ -692,6 +725,7 @@ def render(layout, frame, before=(), steps=0, seconds=0.0):
                 )
                 for point, cells in zip(path, loaded)
             ],
+            f'<div class="parcel">{parcel_label}</div>',
         )
 
     for index, earlier in enumerate(recent):
@@ -701,21 +735,25 @@ def render(layout, frame, before=(), steps=0, seconds=0.0):
                 add("plus", robot["x"], robot["y"], [_plus_look(age, linger) for age in ages], "+1")
 
     keyframes = f"<style>{''.join(rules)}</style>" if rules else ""
-    # data-step makes every refresh a new picture for the browser, so its motion always starts again.
+    cols, rows = layout["cols"], layout["rows"]
+    col_labels = "".join(f'<span class="wv-label" style="--index:{i}">{i}</span>' for i in range(cols))
+    row_labels = "".join(f'<span class="wv-label" style="--index:{i}">{i}</span>' for i in range(rows))
+    # data-step lets the browser restart motion on each refresh.
     return (
-        f'{keyframes}<div class="wv" style="--c:{layout["cols"]};--r:{layout["rows"]}" '
-        f'data-step="{len(before)}">{"".join(parts)}</div>'
+        f'{keyframes}<div class="wv-shell"><div class="wv-coordinate-frame" style="--c:{cols};--r:{rows}">'
+        f'<div class="wv-cols">{col_labels}</div><div class="wv-rows">{row_labels}</div>'
+        f'<div class="wv" data-step="{len(before)}">{"".join(parts)}</div></div></div>'
     )
 
 
 def _shelf_look(dx, dy, carried, asked_for):
-    """CSS for one shelf. On a robot it is drawn small, on top, with a white rim."""
-    color = REQUESTED if asked_for else SHELF
-    if carried:
-        size = "scale(.4);box-shadow:0 0 0 .3rem #fff;z-index:3"
-    else:
-        size = "scale(.667);box-shadow:0 0 0 0 #fff;z-index:1"
-    return f"background-color:{color};transform:translate({dx * 100}%,{dy * 100}%) {size}"
+    """Keep a carried shelf above its robot and reveal the parcel for an active request."""
+    size, depth = (.55, 3) if carried else (.72, 1)
+    parcel = int(asked_for)
+    return (
+        f"transform:translate({dx * 100}%,{dy * 100}%) scale({size});"
+        f"z-index:{depth};--parcel:{parcel}"
+    )
 
 
 def _plus_look(age, linger):

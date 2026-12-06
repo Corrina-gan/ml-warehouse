@@ -1,5 +1,6 @@
 """Score a majority vote of the saved greedy policies.
 
+
 Part B asks for a combination of models and a test on episodes the
 learners did not train on. The members are the Q-learning table, the SARSA
 table, the REINFORCE policy, and the PPO actor. A seed votes with the
@@ -8,18 +9,22 @@ for a greedy action and keeps the majority. A tie takes the lowest action
 id. That is the same tie break the tabular agents use at evaluation, so
 the combined policy is repeatable.
 
+
 The vote does not retrain and does not change the reward. If the policies
 agree on a poor action, the vote repeats it. A disagreement is the only
 place the combination can leave a path that one member would not take
 alone. The episodes are the shared evaluation seeds.
 """
 
+
 from __future__ import annotations
+
 
 import argparse
 import csv
 import json
 from pathlib import Path
+
 
 from algorithms.PPO.ppo import load_agent as load_ppo
 from algorithms.QLEARNING.qlearning import QLearningAgent
@@ -28,8 +33,10 @@ from algorithms.SARSA.sarsa import SARSAAgent
 from environment.config import EVAL_EPISODES, EVAL_SEEDS, N_AGENTS, SEEDS
 from shared.evaluation import evaluate, format_score
 
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = PROJECT_ROOT / "results" / "ensemble"
+
 
 MEMBERS = (
     ("Q-learning", "qlearning", "qlearning.npz"),
@@ -39,8 +46,11 @@ MEMBERS = (
 )
 
 
+
+
 class VotingPolicy:
     """Greedy majority vote. Ties break to the lowest action id."""
+
 
     def __init__(self, agents):
         if len(agents) < 2:
@@ -50,6 +60,7 @@ class VotingPolicy:
         self.disagreements = 0
         self.majorities = 0
         self.splits = 0
+
 
     def act_greedy(self, observations):
         votes = [agent.act_greedy(observations) for agent in self.agents]
@@ -72,6 +83,8 @@ class VotingPolicy:
         return tuple(chosen)
 
 
+
+
 def _listed(names):
     if len(names) == 1:
         return names[0]
@@ -80,8 +93,11 @@ def _listed(names):
     return f"{', '.join(names[:-1])}, and {names[-1]}"
 
 
+
+
 def load_members(run_seed, results):
     """Saved policies for one run seed, in member order.
+
 
     A missing checkpoint is skipped. These are the same saved runs the
     comparison page reads.
@@ -108,6 +124,8 @@ def load_members(run_seed, results):
     return agents, present, missing
 
 
+
+
 def _member_path(results, run_seed, folder, filename):
     # The vote uses the retrained policy when results/final_runs has it.
     # Otherwise it uses the initial default-setting run in results/official.
@@ -119,6 +137,8 @@ def _member_path(results, run_seed, folder, filename):
         if path.is_file():
             return path
     return None
+
+
 
 
 def _load(folder, path):
@@ -135,6 +155,8 @@ def _load(folder, path):
     if folder.endswith("ppo"):
         return load_ppo(path)
     raise ValueError(f"unknown policy folder {folder}")
+
+
 
 
 def vote_seed(run_seed, results, episodes=EVAL_EPISODES):
@@ -157,6 +179,8 @@ def vote_seed(run_seed, results, episodes=EVAL_EPISODES):
     score["members"] = present
     score["missing_members"] = missing
     return score
+
+
 
 
 def write_results(scores, output):
@@ -237,6 +261,8 @@ def write_results(scores, output):
     return comparison
 
 
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Evaluate the greedy majority vote.")
     parser.add_argument("--seed", type=int, default=None, help="One run id from SEEDS. Omit to vote every seed.")
@@ -264,5 +290,10 @@ def main(argv=None):
     return scores
 
 
+
+
 if __name__ == "__main__":
     main()
+
+
+

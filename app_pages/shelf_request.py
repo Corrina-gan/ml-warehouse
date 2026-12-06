@@ -6,6 +6,7 @@ import streamlit as st
 
 from app_pages.results_data import best_saved_policy, build_report
 from app_pages.warehouse_view import (
+    LEGEND,
     PLAYBACK,
     SEND_PAUSE,
     SPEEDS,
@@ -15,6 +16,7 @@ from app_pages.warehouse_view import (
     _image_html,
     _load_agent,
     _refresh,
+    _robot_status,
     _score_so_far,
     render,
 )
@@ -29,6 +31,7 @@ def show_shelf_request():
     """Shelf ID, algorithm, playback, and the delivery result."""
     st.session_state.setdefault("shelf_submitted", False)
     st.session_state.setdefault("shelf_request_code", "")
+    st.session_state.setdefault("shelf_id_input", "S001")
     st.session_state.setdefault("shelf_step", 0)
     st.session_state.setdefault("shelf_playing", False)
     st.session_state.setdefault("shelf_request_error", "")
@@ -36,76 +39,68 @@ def show_shelf_request():
     catalog = _catalog()
     valid_ids = {row["id"] for row in catalog}
     last_code = catalog[-1]["code"] if catalog else "S000"
+    st.session_state.setdefault(
+        "shelf_quick_pick", _accepted_code(st.session_state["shelf_id_input"], valid_ids)
+    )
 
     with st.container(border=True):
-        st.subheader("Shelf request")
-        st.caption(
-            "Enter a shelf ID from this warehouse. The request queue becomes that "
-            "one shelf. Both robots then use the selected greedy policy. Saved "
-            "models and the random request mode are left as they are."
-        )
-        st.segmented_control(
-            "Select algorithm",
-            CHOICES,
-            default="Best",
-            key="shelf_algorithm",
-            width="stretch",
-            on_change=_reset_playback,
-        )
-        st.segmented_control(
-            "Simulation speed",
-            SPEEDS,
-            default="Normal",
-            key="shelf_speed",
-            width="stretch",
-        )
-        st.text_input(
-            "Shelf ID",
-            value="S001",
-            key="shelf_id_input",
-            placeholder="S001",
+        algorithm_col, speed_col, seed_col = st.columns([4, 2, 1.5])
+        with algorithm_col:
+            st.segmented_control(
+                "Algorithm", CHOICES, default="Best", key="shelf_algorithm",
+                width="stretch", on_change=_reset_playback,
+            )
+        with speed_col:
+            st.segmented_control(
+                "Playback speed", SPEEDS, default="Normal", key="shelf_speed", width="stretch",
+                help="Changes how fast the replay runs on screen.",
+            )
+        with seed_col:
+            st.number_input(
+                "Episode seed", min_value=0, max_value=99, value=0, key="shelf_episode_seed",
+                help="Places the two robots. The shelf ID does not change with the seed.",
+            )
+
+    st.html(LEGEND)
+    picker, arena = st.columns([2, 3])
+    with picker, st.container(border=True):
+        st.markdown("**Target shelf request**")
+        st.caption("Select or type a shelf ID, then click Request this shelf.")
+        shelf_options = [row["code"] for row in catalog]
+        if shelf_options:
+            st.pills(
+                "Pick a shelf", shelf_options, key="shelf_quick_pick",
+                selection_mode="single", label_visibility="collapsed", on_change=_pick_shelf,
+            )
+        entered = st.text_input(
+            "Shelf ID", key="shelf_id_input", placeholder="S001",
+            on_change=_sync_shelf_picker, args=(valid_ids,),
             help=f"IDs on this grid run from S001 to {last_code}. S001, s001, and 1 are the same shelf.",
         )
-        st.number_input(
-            "Episode seed",
-            min_value=0,
-            max_value=99,
-            value=0,
-            key="shelf_episode_seed",
-            help="Places the two robots. The shelf ID does not change with the seed.",
-        )
+        selected_code = _accepted_code(entered, valid_ids)
+        selected = next((row for row in catalog if row["code"] == selected_code), None)
+        if selected:
+            st.caption(f"{selected_code} · Column {selected['column']}, row {selected['row']}")
         st.button(
-            "Request this shelf",
-            type="primary",
-            icon=":material/inventory_2:",
-            on_click=_submit_shelf,
-            args=(valid_ids, last_code),
-            key="shelf_submit",
+            "Request this shelf", type="primary", icon=":material/inventory_2:", width="stretch",
+            on_click=_submit_shelf, args=(valid_ids, last_code), key="shelf_submit",
         )
-
-    error = st.session_state.get("shelf_request_error") or ""
-    if error:
-        st.error(error)
-
-    with st.expander("Shelf IDs on this grid"):
-        st.dataframe(
-            [
-                {"Shelf ID": row["code"], "Column": row["column"], "Row": row["row"]}
-                for row in catalog
-            ],
-            hide_index=True,
-            width="stretch",
-        )
-        st.caption(
-            "These IDs are the shelf objects created by rware-tiny-2ag-v2. "
-            "There is no parcel list and no external dataset."
-        )
+        error = st.session_state.get("shelf_request_error") or ""
+        if error:
+            st.error(error)
+        with st.expander("Shelf IDs on this grid"):
+            st.dataframe(
+                [
+                    {"Shelf ID": row["code"], "Column": row["column"], "Row": row["row"]}
+                    for row in catalog
+                ],
+                hide_index=True, width="stretch",
+            )
 
     if not st.session_state["shelf_submitted"]:
-        st.info(
-            "Request a shelf ID to run the delivery. Random mode still draws its own queue.",
-            icon=":material/info:",
-        )
+        with arena, st.container(border=True):
+            st.markdown("**Delivery arena**")
+            st.info("Choose a shelf and click Request this shelf. Then press Play to watch the robots.", icon=":material/info:")
         return
 
     choice = st.session_state["shelf_algorithm"]
@@ -117,7 +112,8 @@ def show_shelf_request():
         )
         return
     if best is not None:
-        _best_caption(best)
+        with arena:
+            _best_caption(best)
 
     checkpoint = _checkpoint(algorithm)
     if checkpoint is None:
@@ -146,46 +142,58 @@ def show_shelf_request():
         st.error(str(exc))
         return
 
-    _outcome(episode, algorithm, training_seed, episode_seed)
+    with picker, st.container(border=True):
+        _outcome(episode, algorithm, training_seed, episode_seed)
     length = len(episode["frames"]) - 1
     st.session_state["shelf_step"] = min(int(st.session_state["shelf_step"]), length)
     playing = st.session_state["shelf_playing"]
     step_now = int(st.session_state["shelf_step"])
-    with st.container(horizontal=True):
-        st.button(
-            "Play",
-            type="primary",
-            icon=":material/play_arrow:",
-            disabled=playing,
-            on_click=_play,
-            args=(length,),
-            key="shelf_play",
-        )
-        st.button(
-            "Pause",
-            icon=":material/pause:",
-            disabled=not playing,
-            on_click=_pause,
-            key="shelf_pause",
-        )
-        st.button(
-            "Reset",
-            icon=":material/replay:",
-            disabled=step_now == 0 and not playing,
-            on_click=_reset_playback,
-            key="shelf_reset",
-        )
-        st.button(
-            "Step",
-            icon=":material/skip_next:",
-            on_click=_step_once,
-            args=(length,),
-            key="shelf_step_button",
-        )
-    if st.session_state["shelf_playing"]:
-        _players()[st.session_state["shelf_speed"]](episode)
-    else:
-        _paused(episode)
+    with arena, st.container(border=True):
+        with st.container(horizontal=True):
+            st.button(
+                "Play",
+                type="primary",
+                icon=":material/play_arrow:",
+                disabled=playing,
+                on_click=_play,
+                args=(length,),
+                key="shelf_play",
+            )
+            st.button(
+                "Pause",
+                icon=":material/pause:",
+                disabled=not playing,
+                on_click=_pause,
+                key="shelf_pause",
+            )
+            st.button(
+                "Reset",
+                icon=":material/replay:",
+                disabled=step_now == 0 and not playing,
+                on_click=_reset_playback,
+                key="shelf_reset",
+            )
+            st.button(
+                "Step",
+                icon=":material/skip_next:",
+                on_click=_step_once,
+                args=(length,),
+                key="shelf_step_button",
+            )
+        if st.session_state["shelf_playing"]:
+            _players()[st.session_state["shelf_speed"]](episode)
+        else:
+            _paused(episode)
+
+
+def _pick_shelf():
+    code = st.session_state["shelf_quick_pick"]
+    if code:
+        st.session_state["shelf_id_input"] = code
+
+
+def _sync_shelf_picker(valid_ids):
+    st.session_state["shelf_quick_pick"] = _accepted_code(st.session_state["shelf_id_input"], valid_ids)
 
 
 def _submit_shelf(valid_ids, last_code):
@@ -254,13 +262,15 @@ def _record(algorithm, code, seed, weights_path, weights_mtime):
 def _outcome(episode, algorithm, training_seed, episode_seed):
     shelf = episode["shelf"]
     status = "Delivered" if episode["delivered"] else "Not delivered"
-    with st.container(horizontal=True):
-        st.metric("Shelf", shelf["code"], border=True)
-        st.metric("Algorithm", algorithm, border=True)
-        st.metric("Reward", _count_text(episode["reward"]), border=True)
-        st.metric("Steps", episode["steps"], border=True)
-        st.metric("Completion time", _seconds(episode["seconds"]), border=True)
-        st.metric("Result", status, border=True)
+    st.markdown("**Final result for this attempt**")
+    left, right = st.columns(2)
+    left.metric("Shelf", shelf["code"], border=True)
+    right.metric("Algorithm", algorithm, border=True)
+    left.metric("Reward", _count_text(episode["reward"]), border=True)
+    right.metric("Steps", episode["steps"], border=True)
+    left.metric("Simulation runtime", _seconds(episode["seconds"]), border=True,
+                help="Time the computer took to calculate the attempt.")
+    right.metric("Result", status, border=True)
     if episode["delivered"]:
         detail = (
             f"{shelf['code']} started at column {shelf['column']}, row {shelf['row']} "
@@ -271,13 +281,12 @@ def _outcome(episode, algorithm, training_seed, episode_seed):
             f"{shelf['code']} started at column {shelf['column']}, row {shelf['row']} "
             f"and was still not on a goal after {episode['steps']} steps."
         )
-    st.caption(
-        f"{detail} Completion time is the wall-clock time of that run. "
-        f"Playback speed does not change it. Training seed {training_seed}, "
-        f"episode seed {episode_seed}. The limit is {MAX_STEPS} steps. "
-        "No extra training is required: the saved policy already follows the "
-        "nearest shelf in the request queue, and this request puts one shelf there."
-    )
+    st.caption(detail)
+    with st.expander("Run details"):
+        st.caption(
+            f"Training seed {training_seed} · Episode seed {episode_seed} · "
+            f"Step limit {MAX_STEPS}"
+        )
 
 
 def _seconds(value):
@@ -344,22 +353,26 @@ def _paused(episode):
 
 def _draw(episode, steps=0, seconds=0.0):
     length = len(episode["frames"]) - 1
-    st.slider("Step", min_value=0, max_value=max(length, 1), key="shelf_step")
+    st.slider("Replay step", min_value=0, max_value=max(length, 1), key="shelf_step")
     step = min(int(st.session_state["shelf_step"]), length)
     frame = episode["frames"][step]
-    total_reward, deliveries = _score_so_far(episode, step)
+    _, deliveries = _score_so_far(episode, step)
     highlighted = next(shelf for shelf in frame["shelves"] if shelf.get("highlight"))
-    st.subheader("Delivery")
+    st.markdown("**Delivery arena**")
     st.caption(
-        f"{episode['shelf']['code']} is the teal shelf, now at column {highlighted['x']}, "
+        f"{episode['shelf']['code']} is at column {highlighted['x']}, "
         f"row {highlighted['y']}. Step {step} of {length}. "
-        f"Reward so far {_count_text(total_reward)}, deliveries {deliveries}. "
-        "Orange is robot 1. Blue is robot 2."
+        f"Deliveries so far: {deliveries}."
     )
     st.html(
         _image_html(
-            render(episode["layout"], frame, episode["frames"][:step], steps, seconds),
+            render(
+                episode["layout"], frame, episode["frames"][:step], steps, seconds,
+                target_code=episode["shelf"]["code"],
+            ),
             episode["shelf"]["code"],
         )
     )
-    st.caption(_frame_caption(frame))
+    st.html(_robot_status(frame))
+    with st.expander("Robot actions and positions"):
+        st.caption(_frame_caption(frame))
