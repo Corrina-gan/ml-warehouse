@@ -1,29 +1,27 @@
 """Proximal Policy Optimization on the shared warehouse.
 
 PPO is an actor-critic method. The actor is the policy that chooses each
-robot's action. The critic is a separate network that estimates V(s), the
-discounted team return. The advantage is the return minus that value, and the
-clipped update moves only the actor. The value loss moves only the critic.
+robot's action. The critic is a separate network that estimates V(s) for
+that robot. One Adam optimizer updates both networks. Their parameters are
+separate, so the value loss and the policy loss do not share a gradient.
 
-Each environment step gives both robots the team reward, which is the sum of
-the two individual rewards. A delivery by one robot is therefore a learning
-signal for both. One actor and one critic are shared by both robots.
+Each robot learns from its own learning reward: its warehouse reward plus
+its own stage bonus. A delivery pays 1 to the robot on the goal and 0 to
+the other. The logged team reward is the sum of those warehouse rewards,
+and the evaluation score uses that sum without the stage bonus. The update
+does not train on that sum.
 
-A rollout comes from collect_steps. done on a transition means the next
-stored observation belongs to a new episode. is_true_terminal stays false at
-the 500-step limit, so the value target still bootstraps from the observation
+The return used for the update is that per-robot learning reward. A rollout
+comes from collect_steps. done on a transition means the next stored
+observation belongs to a new episode. is_true_terminal stays false at the
+500-step limit, so the value target still bootstraps from the observation
 step() returned. The advantage trace stops at done, so the new episode does
 not leak into the old one.
 
 The policy loss is the clipped surrogate. The value loss is squared error on
-the return. An entropy bonus keeps probability on unused actions. Deliveries
-are rare under a random policy, and a collapsed categorical distribution
-would stop searching for them.
-
-The return used for the update is transition.learning_reward. That is the
-warehouse team reward plus the stage bonus in shared.learning_reward, the
-same bonus Q-learning, SARSA, and REINFORCE train on. The saved evaluation score does
-not include it.
+the return. An entropy bonus keeps probability on unused actions. The
+baseline schedule lowers that bonus from the first step. An experiment can
+pass a coefficient and hold the bonus until validation deliveries improve.
 """
 
 from pathlib import Path
@@ -35,8 +33,15 @@ from torch.distributions import Categorical
 from algorithms.PPO.actor import Actor
 from algorithms.PPO.config import PPOSettings
 from algorithms.PPO.critic import Critic
-from environment.config import LEARNING_SIGNAL, N_AGENTS, OBS_SIZE, PARAM_SHARING
-from shared.action_mask import blocked_forward, mask_forward_logits
+from environment.config import FORWARD, LEARNING_SIGNAL, N_AGENTS, OBS_SIZE, PARAM_SHARING
+from shared.action_mask import (
+    blocked_backward,
+    blocked_forward,
+    mask_backward_logits,
+    mask_forward_logits,
+    mask_toggle_logits,
+    useless_toggle,
+)
 from shared.observation import INPUT_DIM, REQUESTED_HERE_INDEX, batch_network_input
 from shared.training_utils import is_true_terminal
 
@@ -90,7 +95,7 @@ def _normalize(advantages):
 def _rollout_targets(rollout):
     """Learning reward for both robots, plus the done and bootstrap flags.
 
-    learning_reward is that robot's warehouse reward plus its own stage bonus.
+    learning_rewards is that robot's warehouse reward plus its own stage bonus.
     team_reward stays the warehouse sum and is the number written to the training log.
     """
     transitions = rollout.transitions
@@ -125,12 +130,14 @@ class PPOAgent:
     def __init__(self, settings=None):
         if not PARAM_SHARING:
             raise ValueError("this PPO agent uses one shared network for both robots")
-        if LEARNING_SIGNAL != "team":
-            raise ValueError(f"PPO is wired for the team reward, got {LEARNING_SIGNAL!r}")
+        if LEARNING_SIGNAL != "individual":
+            raise ValueError(
+                f"PPO trains on each robot's own learning reward, got {LEARNING_SIGNAL!r}"
+            )
 
         self.settings = PPOSettings() if settings is None else settings
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.actor = Actor(self.settings.hidden).to(self.device)
+        self.actor = Actor(self.settings.hidden, self.settings.forward_bias).to(self.device)
         self.critic = Critic(self.settings.hidden).to(self.device)
         self._offset_scale = self._offset_weights(self.device)
         self.optimizer = torch.optim.Adam(
@@ -164,21 +171,33 @@ class PPOAgent:
                 actions = Categorical(logits=logits).sample()
         return tuple(int(action) for action in actions.tolist())
 
-    def entropy_coefficient(self, env_steps):
-        """Linear fall from entropy_coef_start at step 0 to entropy_coef_end at the budget."""
+    def entropy_coefficient(self, env_steps, decay_start=0.0):
+        """Linear fall from entropy_coef_start to entropy_coef_end.
+
+        decay_start 0 is the baseline: the fall begins at the first step.
+        A later decay_start holds the coefficient at the start value until
+        that environment step, then falls across the remaining budget.
+        """
         total = float(self.settings.total_env_steps)
         if total <= 0.0:
             raise ValueError("total_env_steps must be positive")
-        progress = min(max(float(env_steps), 0.0), total) / total
         start = float(self.settings.entropy_coef_start)
         end = float(self.settings.entropy_coef_end)
+        begin = min(max(float(decay_start), 0.0), total)
+        if float(env_steps) <= begin:
+            return start
+        span = total - begin
+        if span <= 0.0:
+            return end
+        progress = min(max(float(env_steps) - begin, 0.0), span) / span
         return start + (end - start) * progress
 
-    def update(self, rollout, env_steps=0):
+    def update(self, rollout, env_steps=0, decay_start=0.0):
         """One PPO update on a collect_steps rollout. Returns the mean losses.
 
         env_steps is how far through the run this rollout starts. It selects
-        the entropy coefficient for this update.
+        the entropy coefficient for this update. decay_start holds that
+        coefficient at the start value until validation says to decay.
         """
         observations, next_observations, actions, rewards, done, true_terminal, warehouse, recorded = _rollout_targets(
             rollout
@@ -204,7 +223,8 @@ class PPOAgent:
             gae_lambda=self.settings.gae_lambda,
         )
         policy_advantages = _normalize(advantages)
-        entropy_coef = self.entropy_coefficient(env_steps)
+        entropy_coef = self.entropy_coefficient(env_steps, decay_start)
+        collected_bias = self._forward_bias_value()
 
         features = flat_obs.detach()
         actions_t = self._actions_tensor(actions)
@@ -239,6 +259,8 @@ class PPOAgent:
                     returns_t[index],
                     entropy_coef,
                     self._blocked_tensor(observations)[index],
+                    self._backward_blocked_tensor(observations)[index],
+                    self._toggle_blocked_tensor(observations)[index],
                 )
                 if not np.isfinite(metrics["loss"]):
                     raise RuntimeError(f"PPO loss is not finite: {metrics}")
@@ -246,24 +268,35 @@ class PPOAgent:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self._parameters(), self.settings.max_grad_norm)
                 self.optimizer.step()
+                self._hold_forward_bias(collected_bias)
                 for key in totals:
                     totals[key] += metrics[key]
                 updates += 1
 
+        self._hold_forward_bias(self._scheduled_forward_bias(env_steps + steps))
         result = {key: value / updates for key, value in totals.items()}
         result["entropy_coef"] = float(entropy_coef)
-        # team_reward_sum stays the warehouse return. The chart compares that
-        # number with Q-learning, SARSA, and REINFORCE. The other two sums are training-only.
         result["team_reward_sum"] = float(warehouse.sum())
         result["shaping_sum"] = float(recorded.sum())
         result["explained_variance"] = _explained_variance(values_np.reshape(-1), returns.reshape(-1))
         return result
 
-    def _loss(self, features, actions, old_log_probs, advantages, returns, entropy_coef, blocked):
-        # Separate networks: the clipped surrogate reaches the actor, and the
-        # squared error on the return reaches the critic. Forward is removed
-        # from the distribution where the warehouse would cancel that move.
-        logits = mask_forward_logits(self.actor(features), blocked)
+    def _loss(
+        self,
+        features,
+        actions,
+        old_log_probs,
+        advantages,
+        returns,
+        entropy_coef,
+        blocked,
+        backward_blocked,
+        toggle_blocked,
+    ):
+        logits = self.actor(features)
+        logits = mask_forward_logits(logits, blocked)
+        logits = mask_backward_logits(logits, backward_blocked)
+        logits = mask_toggle_logits(logits, toggle_blocked)
         values = self.critic(features)
         distribution = Categorical(logits=logits)
         new_log_probs = distribution.log_prob(actions)
@@ -271,9 +304,6 @@ class PPOAgent:
         ratio = log_ratio.exp()
         unclipped = ratio * advantages
         clipped = ratio.clamp(1.0 - self.settings.clip_eps, 1.0 + self.settings.clip_eps) * advantages
-        # The paper maximises the smaller of the two surrogates. Adam minimises,
-        # so the policy term is negated. value_loss is the mean squared error.
-        # value_coef (0.5) scales it, so the critic term is 0.5 * MSE.
         policy_loss = -torch.min(unclipped, clipped).mean()
         value_loss = (values - returns).pow(2).mean()
         entropy = distribution.entropy().mean()
@@ -334,6 +364,7 @@ class PPOAgent:
         weights = torch.ones(INPUT_DIM, dtype=torch.float32, device=device)
         weights[0:2] = float(self.settings.coordinate_scale)
         weights[OBS_SIZE:OBS_SIZE + 4] = float(self.settings.destination_scale)
+        weights[OBS_SIZE + 5 : OBS_SIZE + 7] = float(self.settings.destination_scale)
         weights[REQUESTED_HERE_INDEX] = float(self.settings.requested_scale)
         return weights
 
@@ -343,7 +374,9 @@ class PPOAgent:
         return features * self._offset_scale
 
     def _masked_logits(self, logits, observations):
-        return mask_forward_logits(logits, self._blocked_tensor(observations))
+        logits = mask_forward_logits(logits, self._blocked_tensor(observations))
+        logits = mask_backward_logits(logits, self._backward_blocked_tensor(observations))
+        return mask_toggle_logits(logits, self._toggle_blocked_tensor(observations))
 
     def _blocked_tensor(self, observations):
         """True where forward is cancelled. Shape matches the flat action batch."""
@@ -357,9 +390,50 @@ class PPOAgent:
             blocked = np.zeros(unscaled.shape[:-1], dtype=bool)
         return torch.as_tensor(np.asarray(blocked).reshape(-1), dtype=torch.bool, device=self.device)
 
+    def _backward_blocked_tensor(self, observations):
+        """True where backward is cancelled. Shape matches the flat action batch."""
+        if isinstance(observations, np.ndarray):
+            unscaled = observations
+        else:
+            unscaled = batch_network_input((observations,))[0]
+        if self.settings.mask_blocked_forward:
+            blocked = blocked_backward(unscaled)
+        else:
+            blocked = np.zeros(unscaled.shape[:-1], dtype=bool)
+        return torch.as_tensor(np.asarray(blocked).reshape(-1), dtype=torch.bool, device=self.device)
+
+    def _toggle_blocked_tensor(self, observations):
+        """True where toggle cannot pick up the requested shelf or put one down."""
+        if isinstance(observations, np.ndarray):
+            unscaled = observations
+        else:
+            unscaled = batch_network_input((observations,))[0]
+        if self.settings.mask_useless_toggle:
+            blocked = useless_toggle(unscaled)
+        else:
+            blocked = np.zeros(np.asarray(unscaled).shape[:-1], dtype=bool)
+        return torch.as_tensor(np.asarray(blocked).reshape(-1), dtype=torch.bool, device=self.device)
+
     def _actions_tensor(self, actions):
         flat = np.asarray(actions, dtype=np.int64).reshape(-1)
         return torch.as_tensor(flat, dtype=torch.int64, device=self.device)
+
+    def _forward_bias_value(self):
+        return float(self.actor.policy.bias[FORWARD].detach())
+
+    def _hold_forward_bias(self, value):
+        """Keep a scheduled FORWARD prior. A baseline run leaves the bias alone."""
+        if float(self.settings.forward_bias) <= 0.0:
+            return
+        with torch.no_grad():
+            self.actor.policy.bias[FORWARD] = float(value)
+
+    def _scheduled_forward_bias(self, env_steps):
+        total = float(self.settings.total_env_steps)
+        if total <= 0.0 or float(self.settings.forward_bias) <= 0.0:
+            return self._forward_bias_value()
+        progress = min(max(float(env_steps), 0.0), total) / total
+        return float(self.settings.forward_bias) * (1.0 - progress)
 
 
 def load_agent(path):
@@ -375,7 +449,7 @@ def _settings_from_checkpoint(raw):
 
     An old file has one entropy_coef and no destination_scale. Those runs
     trained on the unscaled offsets, so the scale stays 1 and the coefficient
-    stays flat.
+    stays flat. A file with no forward_bias was trained without that prior.
     """
     values = dict(raw)
     values["hidden"] = tuple(values["hidden"])
@@ -389,23 +463,19 @@ def _settings_from_checkpoint(raw):
     values.setdefault("coordinate_scale", 1.0)
     values.setdefault("requested_scale", 1.0)
     values.setdefault("mask_blocked_forward", False)
+    values.setdefault("mask_useless_toggle", False)
+    values.setdefault("forward_bias", 0.0)
     known = set(PPOSettings.__dataclass_fields__)
     return PPOSettings(**{key: value for key, value in values.items() if key in known})
 
 
 def _greedy_actions(logits):
-    """Argmax. A tie that includes no-op does not become no-op.
+    """Argmax of the masked logits. A tie keeps the lowest action id.
 
-    Action 0 is wait. torch.argmax returns the lowest index, so equal logits
-    always wait. When wait shares the best value with another action, drop
-    wait and take the best of the rest. A strictly higher wait logit is kept.
+    The mask has already removed illegal moves. This does not drop no-op,
+    resample, or replace the highest logit with another action.
     """
-    best = logits.max(dim=-1, keepdim=True).values
-    tied = logits >= best - 1e-5
-    drop_wait = tied[:, 0] & tied[:, 1:].any(dim=-1)
-    adjusted = logits.clone()
-    adjusted[drop_wait, 0] = torch.finfo(logits.dtype).min
-    return torch.argmax(adjusted, dim=-1)
+    return torch.argmax(logits, dim=-1)
 
 
 def _read_checkpoint(path, map_location):

@@ -1,0 +1,1678 @@
+{
+  "inspection": {
+    "env_id": "rware-tiny-2ag-v2",
+    "registration_kwargs": {
+      "column_height": 8,
+      "shelf_rows": 1,
+      "shelf_columns": 3,
+      "n_agents": 2,
+      "msg_bits": 0,
+      "sensor_range": 1,
+      "request_queue_size": 2,
+      "max_inactivity_steps": null,
+      "max_steps": 500,
+      "reward_type": "INDIVIDUAL"
+    },
+    "wrapper": "_ShelfGuard",
+    "grid_rows": 11,
+    "grid_columns": 10,
+    "n_agents": 2,
+    "n_shelves": 32,
+    "storage_cells": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        7,
+        1
+      ],
+      [
+        8,
+        1
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        2
+      ],
+      [
+        7,
+        2
+      ],
+      [
+        8,
+        2
+      ],
+      [
+        1,
+        3
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        7,
+        3
+      ],
+      [
+        8,
+        3
+      ],
+      [
+        1,
+        4
+      ],
+      [
+        2,
+        4
+      ],
+      [
+        7,
+        4
+      ],
+      [
+        8,
+        4
+      ],
+      [
+        1,
+        5
+      ],
+      [
+        2,
+        5
+      ],
+      [
+        7,
+        5
+      ],
+      [
+        8,
+        5
+      ],
+      [
+        1,
+        6
+      ],
+      [
+        2,
+        6
+      ],
+      [
+        7,
+        6
+      ],
+      [
+        8,
+        6
+      ],
+      [
+        1,
+        7
+      ],
+      [
+        2,
+        7
+      ],
+      [
+        7,
+        7
+      ],
+      [
+        8,
+        7
+      ],
+      [
+        1,
+        8
+      ],
+      [
+        2,
+        8
+      ],
+      [
+        7,
+        8
+      ],
+      [
+        8,
+        8
+      ]
+    ],
+    "shelves_match_storage": true,
+    "goals": [
+      [
+        4,
+        10
+      ],
+      [
+        5,
+        10
+      ]
+    ],
+    "goals_are_highways": true,
+    "shelves_on_goals": 0,
+    "seed0_robots": [
+      {
+        "x": 2,
+        "y": 9,
+        "direction": "DOWN",
+        "carrying": false,
+        "on_highway": true,
+        "on_goal": false
+      },
+      {
+        "x": 0,
+        "y": 7,
+        "direction": "DOWN",
+        "carrying": false,
+        "on_highway": true,
+        "on_goal": false
+      }
+    ],
+    "seed0_requests": [
+      [
+        7,
+        1
+      ],
+      [
+        2,
+        1
+      ]
+    ],
+    "seed0_shelves": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        7,
+        1
+      ],
+      [
+        8,
+        1
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        2
+      ],
+      [
+        7,
+        2
+      ],
+      [
+        8,
+        2
+      ],
+      [
+        1,
+        3
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        7,
+        3
+      ],
+      [
+        8,
+        3
+      ],
+      [
+        1,
+        4
+      ],
+      [
+        2,
+        4
+      ],
+      [
+        7,
+        4
+      ],
+      [
+        8,
+        4
+      ],
+      [
+        1,
+        5
+      ],
+      [
+        2,
+        5
+      ],
+      [
+        7,
+        5
+      ],
+      [
+        8,
+        5
+      ],
+      [
+        1,
+        6
+      ],
+      [
+        2,
+        6
+      ],
+      [
+        7,
+        6
+      ],
+      [
+        8,
+        6
+      ],
+      [
+        1,
+        7
+      ],
+      [
+        2,
+        7
+      ],
+      [
+        7,
+        7
+      ],
+      [
+        8,
+        7
+      ],
+      [
+        1,
+        8
+      ],
+      [
+        2,
+        8
+      ],
+      [
+        7,
+        8
+      ],
+      [
+        8,
+        8
+      ]
+    ],
+    "column_height": 8,
+    "sensor_range": 1,
+    "msg_bits": 0,
+    "request_queue_size": 2,
+    "normalised_coordinates": false,
+    "fast_obs": true,
+    "reward_type": "INDIVIDUAL",
+    "reward_range": [
+      0.0,
+      1.0
+    ],
+    "max_steps": 500,
+    "max_inactivity_steps": null,
+    "reset_info": {},
+    "reward_mechanism": "RewardType.INDIVIDUAL starts each step at 0 for every robot. When a requested shelf is on a goal, the robot standing on that goal receives +1 and the shelf is replaced in the request queue. The other robot's reward stays 0. This branch does not subtract.",
+    "termination": "max_steps is 500. max_inactivity_steps is None, so an idle stretch does not end the episode. When the limit is reached, step returns terminated True and truncated False. A delivery does not set the terminated flag."
+  },
+  "observation": {
+    "space": "Tuple(Box(-inf, inf, (71,), float32), Box(-inf, inf, (71,), float32))",
+    "space_type": "Tuple",
+    "per_robot_space": "Box(-inf, inf, (71,), float32)",
+    "dtype": "float32",
+    "shape_per_robot": [
+      71
+    ],
+    "n_robots": 2,
+    "box_low": {
+      "min": "-inf",
+      "max": "-inf"
+    },
+    "box_high": {
+      "min": "inf",
+      "max": "inf"
+    },
+    "shared_observation": false,
+    "individual_positions_match": true,
+    "components": [
+      {
+        "index": 0,
+        "group": "self",
+        "component": "x",
+        "meaning": "Column of this robot. Not normalised in this environment."
+      },
+      {
+        "index": 1,
+        "group": "self",
+        "component": "y",
+        "meaning": "Row of this robot. Not normalised in this environment."
+      },
+      {
+        "index": 2,
+        "group": "self",
+        "component": "carrying_shelf",
+        "meaning": "1 when this robot is carrying a shelf, otherwise 0."
+      },
+      {
+        "index": 3,
+        "group": "self",
+        "component": "direction_up",
+        "meaning": "1 when this robot faces UP."
+      },
+      {
+        "index": 4,
+        "group": "self",
+        "component": "direction_down",
+        "meaning": "1 when this robot faces DOWN."
+      },
+      {
+        "index": 5,
+        "group": "self",
+        "component": "direction_left",
+        "meaning": "1 when this robot faces LEFT."
+      },
+      {
+        "index": 6,
+        "group": "self",
+        "component": "direction_right",
+        "meaning": "1 when this robot faces RIGHT."
+      },
+      {
+        "index": 7,
+        "group": "self",
+        "component": "on_highway",
+        "meaning": "1 when this robot's cell is a highway, including the delivery row."
+      },
+      {
+        "index": 8,
+        "group": "sensor",
+        "component": "cell_0_has_agent",
+        "meaning": "1 when a robot is in sensor cell 0 at offset (-1, -1)."
+      },
+      {
+        "index": 9,
+        "group": "sensor",
+        "component": "cell_0_direction_up",
+        "meaning": "Direction one-hot in sensor cell 0 at offset (-1, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 10,
+        "group": "sensor",
+        "component": "cell_0_direction_down",
+        "meaning": "Direction one-hot in sensor cell 0 at offset (-1, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 11,
+        "group": "sensor",
+        "component": "cell_0_direction_left",
+        "meaning": "Direction one-hot in sensor cell 0 at offset (-1, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 12,
+        "group": "sensor",
+        "component": "cell_0_direction_right",
+        "meaning": "Direction one-hot in sensor cell 0 at offset (-1, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 13,
+        "group": "sensor",
+        "component": "cell_0_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 0 at offset (-1, -1)."
+      },
+      {
+        "index": 14,
+        "group": "sensor",
+        "component": "cell_0_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 0 at offset (-1, -1) is in the request queue."
+      },
+      {
+        "index": 15,
+        "group": "sensor",
+        "component": "cell_1_has_agent",
+        "meaning": "1 when a robot is in sensor cell 1 at offset (0, -1)."
+      },
+      {
+        "index": 16,
+        "group": "sensor",
+        "component": "cell_1_direction_up",
+        "meaning": "Direction one-hot in sensor cell 1 at offset (0, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 17,
+        "group": "sensor",
+        "component": "cell_1_direction_down",
+        "meaning": "Direction one-hot in sensor cell 1 at offset (0, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 18,
+        "group": "sensor",
+        "component": "cell_1_direction_left",
+        "meaning": "Direction one-hot in sensor cell 1 at offset (0, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 19,
+        "group": "sensor",
+        "component": "cell_1_direction_right",
+        "meaning": "Direction one-hot in sensor cell 1 at offset (0, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 20,
+        "group": "sensor",
+        "component": "cell_1_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 1 at offset (0, -1)."
+      },
+      {
+        "index": 21,
+        "group": "sensor",
+        "component": "cell_1_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 1 at offset (0, -1) is in the request queue."
+      },
+      {
+        "index": 22,
+        "group": "sensor",
+        "component": "cell_2_has_agent",
+        "meaning": "1 when a robot is in sensor cell 2 at offset (1, -1)."
+      },
+      {
+        "index": 23,
+        "group": "sensor",
+        "component": "cell_2_direction_up",
+        "meaning": "Direction one-hot in sensor cell 2 at offset (1, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 24,
+        "group": "sensor",
+        "component": "cell_2_direction_down",
+        "meaning": "Direction one-hot in sensor cell 2 at offset (1, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 25,
+        "group": "sensor",
+        "component": "cell_2_direction_left",
+        "meaning": "Direction one-hot in sensor cell 2 at offset (1, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 26,
+        "group": "sensor",
+        "component": "cell_2_direction_right",
+        "meaning": "Direction one-hot in sensor cell 2 at offset (1, -1). An empty cell is written as UP."
+      },
+      {
+        "index": 27,
+        "group": "sensor",
+        "component": "cell_2_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 2 at offset (1, -1)."
+      },
+      {
+        "index": 28,
+        "group": "sensor",
+        "component": "cell_2_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 2 at offset (1, -1) is in the request queue."
+      },
+      {
+        "index": 29,
+        "group": "sensor",
+        "component": "cell_3_has_agent",
+        "meaning": "1 when a robot is in sensor cell 3 at offset (-1, 0)."
+      },
+      {
+        "index": 30,
+        "group": "sensor",
+        "component": "cell_3_direction_up",
+        "meaning": "Direction one-hot in sensor cell 3 at offset (-1, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 31,
+        "group": "sensor",
+        "component": "cell_3_direction_down",
+        "meaning": "Direction one-hot in sensor cell 3 at offset (-1, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 32,
+        "group": "sensor",
+        "component": "cell_3_direction_left",
+        "meaning": "Direction one-hot in sensor cell 3 at offset (-1, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 33,
+        "group": "sensor",
+        "component": "cell_3_direction_right",
+        "meaning": "Direction one-hot in sensor cell 3 at offset (-1, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 34,
+        "group": "sensor",
+        "component": "cell_3_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 3 at offset (-1, 0)."
+      },
+      {
+        "index": 35,
+        "group": "sensor",
+        "component": "cell_3_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 3 at offset (-1, 0) is in the request queue."
+      },
+      {
+        "index": 36,
+        "group": "sensor",
+        "component": "cell_4_has_agent",
+        "meaning": "1 when a robot is in sensor cell 4 at offset (0, 0)."
+      },
+      {
+        "index": 37,
+        "group": "sensor",
+        "component": "cell_4_direction_up",
+        "meaning": "Direction one-hot in sensor cell 4 at offset (0, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 38,
+        "group": "sensor",
+        "component": "cell_4_direction_down",
+        "meaning": "Direction one-hot in sensor cell 4 at offset (0, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 39,
+        "group": "sensor",
+        "component": "cell_4_direction_left",
+        "meaning": "Direction one-hot in sensor cell 4 at offset (0, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 40,
+        "group": "sensor",
+        "component": "cell_4_direction_right",
+        "meaning": "Direction one-hot in sensor cell 4 at offset (0, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 41,
+        "group": "sensor",
+        "component": "cell_4_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 4 at offset (0, 0)."
+      },
+      {
+        "index": 42,
+        "group": "sensor",
+        "component": "cell_4_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 4 at offset (0, 0) is in the request queue."
+      },
+      {
+        "index": 43,
+        "group": "sensor",
+        "component": "cell_5_has_agent",
+        "meaning": "1 when a robot is in sensor cell 5 at offset (1, 0)."
+      },
+      {
+        "index": 44,
+        "group": "sensor",
+        "component": "cell_5_direction_up",
+        "meaning": "Direction one-hot in sensor cell 5 at offset (1, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 45,
+        "group": "sensor",
+        "component": "cell_5_direction_down",
+        "meaning": "Direction one-hot in sensor cell 5 at offset (1, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 46,
+        "group": "sensor",
+        "component": "cell_5_direction_left",
+        "meaning": "Direction one-hot in sensor cell 5 at offset (1, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 47,
+        "group": "sensor",
+        "component": "cell_5_direction_right",
+        "meaning": "Direction one-hot in sensor cell 5 at offset (1, 0). An empty cell is written as UP."
+      },
+      {
+        "index": 48,
+        "group": "sensor",
+        "component": "cell_5_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 5 at offset (1, 0)."
+      },
+      {
+        "index": 49,
+        "group": "sensor",
+        "component": "cell_5_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 5 at offset (1, 0) is in the request queue."
+      },
+      {
+        "index": 50,
+        "group": "sensor",
+        "component": "cell_6_has_agent",
+        "meaning": "1 when a robot is in sensor cell 6 at offset (-1, 1)."
+      },
+      {
+        "index": 51,
+        "group": "sensor",
+        "component": "cell_6_direction_up",
+        "meaning": "Direction one-hot in sensor cell 6 at offset (-1, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 52,
+        "group": "sensor",
+        "component": "cell_6_direction_down",
+        "meaning": "Direction one-hot in sensor cell 6 at offset (-1, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 53,
+        "group": "sensor",
+        "component": "cell_6_direction_left",
+        "meaning": "Direction one-hot in sensor cell 6 at offset (-1, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 54,
+        "group": "sensor",
+        "component": "cell_6_direction_right",
+        "meaning": "Direction one-hot in sensor cell 6 at offset (-1, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 55,
+        "group": "sensor",
+        "component": "cell_6_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 6 at offset (-1, 1)."
+      },
+      {
+        "index": 56,
+        "group": "sensor",
+        "component": "cell_6_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 6 at offset (-1, 1) is in the request queue."
+      },
+      {
+        "index": 57,
+        "group": "sensor",
+        "component": "cell_7_has_agent",
+        "meaning": "1 when a robot is in sensor cell 7 at offset (0, 1)."
+      },
+      {
+        "index": 58,
+        "group": "sensor",
+        "component": "cell_7_direction_up",
+        "meaning": "Direction one-hot in sensor cell 7 at offset (0, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 59,
+        "group": "sensor",
+        "component": "cell_7_direction_down",
+        "meaning": "Direction one-hot in sensor cell 7 at offset (0, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 60,
+        "group": "sensor",
+        "component": "cell_7_direction_left",
+        "meaning": "Direction one-hot in sensor cell 7 at offset (0, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 61,
+        "group": "sensor",
+        "component": "cell_7_direction_right",
+        "meaning": "Direction one-hot in sensor cell 7 at offset (0, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 62,
+        "group": "sensor",
+        "component": "cell_7_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 7 at offset (0, 1)."
+      },
+      {
+        "index": 63,
+        "group": "sensor",
+        "component": "cell_7_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 7 at offset (0, 1) is in the request queue."
+      },
+      {
+        "index": 64,
+        "group": "sensor",
+        "component": "cell_8_has_agent",
+        "meaning": "1 when a robot is in sensor cell 8 at offset (1, 1)."
+      },
+      {
+        "index": 65,
+        "group": "sensor",
+        "component": "cell_8_direction_up",
+        "meaning": "Direction one-hot in sensor cell 8 at offset (1, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 66,
+        "group": "sensor",
+        "component": "cell_8_direction_down",
+        "meaning": "Direction one-hot in sensor cell 8 at offset (1, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 67,
+        "group": "sensor",
+        "component": "cell_8_direction_left",
+        "meaning": "Direction one-hot in sensor cell 8 at offset (1, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 68,
+        "group": "sensor",
+        "component": "cell_8_direction_right",
+        "meaning": "Direction one-hot in sensor cell 8 at offset (1, 1). An empty cell is written as UP."
+      },
+      {
+        "index": 69,
+        "group": "sensor",
+        "component": "cell_8_has_shelf",
+        "meaning": "1 when a shelf is in sensor cell 8 at offset (1, 1)."
+      },
+      {
+        "index": 70,
+        "group": "sensor",
+        "component": "cell_8_shelf_requested",
+        "meaning": "1 when the shelf in sensor cell 8 at offset (1, 1) is in the request queue."
+      }
+    ],
+    "representative": [
+      {
+        "robot": 1,
+        "values": [
+          2.0,
+          9.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "robot": 2,
+        "values": [
+          0.0,
+          7.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ]
+      }
+    ],
+    "empty_cell_direction": "When a sensor cell has no robot, the environment writes the one-hot for UP in the direction fields. Those bits do not mean a robot is facing that way."
+  },
+  "probe": {
+    "space": "Tuple(Discrete(6), Discrete(6))",
+    "space_type": "Tuple",
+    "n_robots": 2,
+    "actions_per_robot": 6,
+    "joint_actions": 36,
+    "individually_assigned": true,
+    "actions": [
+      {
+        "action_id": 0,
+        "name": "NOOP",
+        "effect": "Stay in the current cell. Direction and load stay as they are."
+      },
+      {
+        "action_id": 1,
+        "name": "FORWARD",
+        "effect": "Request one step in the facing direction. Agent.req_location clamps the target inside the grid. The collision resolver can cancel the move and leave the robot where it is."
+      },
+      {
+        "action_id": 2,
+        "name": "BACKWARD",
+        "effect": "Request one step opposite the facing direction. Facing does not change. Agent.req_location clamps the target inside the grid. The collision resolver can cancel the move and leave the robot where it is."
+      },
+      {
+        "action_id": 3,
+        "name": "LEFT",
+        "effect": "Turn one quarter to the left along UP -> LEFT -> DOWN -> RIGHT. The cell does not change."
+      },
+      {
+        "action_id": 4,
+        "name": "RIGHT",
+        "effect": "Turn one quarter to the right along UP -> RIGHT -> DOWN -> LEFT. The cell does not change."
+      },
+      {
+        "action_id": 5,
+        "name": "TOGGLE_LOAD",
+        "effect": "Pick up the shelf in this cell when the robot is empty. Drop a carried shelf when the cell is not a highway. A carried shelf stays loaded when the cell is a highway."
+      }
+    ],
+    "examples": [
+      {
+        "label": "noop",
+        "actions": [
+          0,
+          0
+        ],
+        "rewards": [
+          0.0,
+          0.0
+        ],
+        "terminated": false,
+        "truncated": false,
+        "info": {},
+        "before": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ],
+        "after": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ]
+      },
+      {
+        "label": "right_turn",
+        "actions": [
+          4,
+          0
+        ],
+        "rewards": [
+          0.0,
+          0.0
+        ],
+        "terminated": false,
+        "truncated": false,
+        "info": {},
+        "before": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ],
+        "after": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "LEFT",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ]
+      },
+      {
+        "label": "left_turn",
+        "actions": [
+          3,
+          0
+        ],
+        "rewards": [
+          0.0,
+          0.0
+        ],
+        "terminated": false,
+        "truncated": false,
+        "info": {},
+        "before": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "LEFT",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ],
+        "after": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ]
+      },
+      {
+        "label": "boundary_turn",
+        "actions": [
+          0,
+          4
+        ],
+        "rewards": [
+          0.0,
+          0.0
+        ],
+        "terminated": false,
+        "truncated": false,
+        "info": {},
+        "before": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ],
+        "after": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "LEFT",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ]
+      },
+      {
+        "label": "boundary_forward",
+        "actions": [
+          0,
+          1
+        ],
+        "rewards": [
+          0.0,
+          0.0
+        ],
+        "terminated": false,
+        "truncated": false,
+        "info": {},
+        "before": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "LEFT",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ],
+        "after": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "LEFT",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ]
+      },
+      {
+        "label": "load_turn",
+        "actions": [
+          4,
+          0
+        ],
+        "rewards": [
+          0.0,
+          0.0
+        ],
+        "terminated": false,
+        "truncated": false,
+        "info": {},
+        "before": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ],
+        "after": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "LEFT",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ]
+      },
+      {
+        "label": "load_turn",
+        "actions": [
+          4,
+          0
+        ],
+        "rewards": [
+          0.0,
+          0.0
+        ],
+        "terminated": false,
+        "truncated": false,
+        "info": {},
+        "before": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "LEFT",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ],
+        "after": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "UP",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ]
+      },
+      {
+        "label": "load_forward",
+        "actions": [
+          1,
+          0
+        ],
+        "rewards": [
+          0.0,
+          0.0
+        ],
+        "terminated": false,
+        "truncated": false,
+        "info": {},
+        "before": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "UP",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ],
+        "after": [
+          {
+            "x": 2,
+            "y": 9,
+            "direction": "UP",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          },
+          {
+            "x": 0,
+            "y": 7,
+            "direction": "DOWN",
+            "carrying": false,
+            "on_highway": true,
+            "on_goal": false
+          }
+        ]
+      }
+    ],
+    "boundary_example": {
+      "found": true,
+      "robot": 2,
+      "before": {
+        "x": 0,
+        "y": 7,
+        "direction": "LEFT",
+        "carrying": false,
+        "on_highway": true,
+        "on_goal": false
+      },
+      "after": {
+        "x": 0,
+        "y": 7,
+        "direction": "LEFT",
+        "carrying": false,
+        "on_highway": true,
+        "on_goal": false
+      },
+      "stayed": true,
+      "episode_ended": false
+    },
+    "load_example": {
+      "found": false,
+      "reason": "the forward step did not reach the shelf",
+      "after": {
+        "x": 2,
+        "y": 9,
+        "direction": "UP",
+        "carrying": false,
+        "on_highway": true,
+        "on_goal": false
+      },
+      "destination": [
+        2,
+        8
+      ]
+    },
+    "invalid_action": {
+      "action_id": 6,
+      "error": "ValueError",
+      "message": "6 is not a valid Action"
+    }
+  },
+  "blocked_movements": {
+    "noop": 16629,
+    "noop_changed": 0,
+    "left": 16807,
+    "left_moved": 0,
+    "left_wrong_direction": 0,
+    "right": 16879,
+    "right_moved": 0,
+    "right_wrong_direction": 0,
+    "forward_moved": 11947,
+    "forward_boundary": 2313,
+    "forward_blocked_collision": 2038,
+    "forward_blocked_shelf": 408,
+    "forward_shelf_rule_but_moved": 0,
+    "backward_moved": 11596,
+    "backward_boundary": 0,
+    "backward_blocked_collision": 4741,
+    "backward_blocked_shelf": 0,
+    "toggle_pickup": 283,
+    "toggle_drop": 245,
+    "toggle_empty": 13758,
+    "toggle_highway_kept": 2356,
+    "toggle_other": 0
+  },
+  "summary": {
+    "episodes": 100,
+    "first_seed": 0,
+    "last_seed": 99,
+    "mean_reward": 0.13,
+    "median_reward": 0.0,
+    "std_reward": 0.3666666666666667,
+    "min_reward": 0.0,
+    "max_reward": 2.0,
+    "mean_length": 500.0,
+    "median_length": 500.0,
+    "min_length": 500,
+    "max_length": 500,
+    "total_deliveries": 13,
+    "mean_deliveries": 0.13,
+    "episodes_with_delivery": 12,
+    "delivery_success_rate": 0.12,
+    "positive_reward_steps": 13,
+    "total_steps": 50000,
+    "robot_mean_reward": [
+      0.09,
+      0.04
+    ],
+    "all_terminated": true,
+    "any_truncated": false,
+    "unique_start_cells": 92,
+    "start_samples": 200,
+    "starts_on_highway": 143,
+    "starts_on_goal": 7,
+    "start_direction_counts": {
+      "UP": 43,
+      "DOWN": 50,
+      "LEFT": 51,
+      "RIGHT": 56
+    },
+    "unique_start_shelf_layouts": 1,
+    "unique_request_layouts": 92,
+    "observation_min": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "observation_max": [
+      9.0,
+      10.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "observations_integer_valued": true,
+    "n_observations": 100200,
+    "blocked": {
+      "noop": 16629,
+      "noop_changed": 0,
+      "left": 16807,
+      "left_moved": 0,
+      "left_wrong_direction": 0,
+      "right": 16879,
+      "right_moved": 0,
+      "right_wrong_direction": 0,
+      "forward_moved": 11947,
+      "forward_boundary": 2313,
+      "forward_blocked_collision": 2038,
+      "forward_blocked_shelf": 408,
+      "forward_shelf_rule_but_moved": 0,
+      "backward_moved": 11596,
+      "backward_boundary": 0,
+      "backward_blocked_collision": 4741,
+      "backward_blocked_shelf": 0,
+      "toggle_pickup": 283,
+      "toggle_drop": 245,
+      "toggle_empty": 13758,
+      "toggle_highway_kept": 2356,
+      "toggle_other": 0
+    },
+    "observed_episode_rewards": [
+      0.0,
+      1.0,
+      2.0
+    ],
+    "observed_step_rewards": [
+      0.0,
+      1.0
+    ],
+    "reward_values_are_delivery_units": true,
+    "deliveries_measurable": true
+  },
+  "algorithm_notes": {
+    "Q-learning": "Each robot has its own 71-value observation and its own 6 actions. A joint action is one of 36 pairs. The environment returns a list of individual rewards, not a shared scalar. Tabular Q-learning uses the same compact state and the same 6 actions as SARSA. It cannot use the raw 71-value vector as a table key. The grid is 11x10, and the shelves and the request queue change the sensor bits. A positive team reward occurred on 0.0260% of steps. The random policy delivered on 12.00% of episodes (13 deliveries in 100 episodes). There is no negative reward on the INDIVIDUAL path: rewards start at 0 and a delivery adds 1 to the robot on that goal. Episodes run to max_steps=500. A delivery does not end the episode. The baseline finished with every episode terminated=True and any episode truncated=False. The last transition is marked terminated, so a standard bootstrap treats it as a true ending even though the cause is the step limit. The backup reads the best next action, not the epsilon-greedy action that will be executed next. A step marked terminated, including the 500-step limit, drops that next-state term. The sensor covers a 3x3 window (sensor_range=1). Absolute x and y are in the vector, and goals are fixed at [[4, 10], [5, 10]], but goal cells are not a separate observation channel. Empty sensor cells still contain the UP direction one-hot. Forward requests that did not change the cell: 2313 at the boundary, 408 against a standing shelf while carrying, and 2038 rejected by the collision resolver. Those failures pay 0, the same as a successful step that does not deliver. Independent Q-learning on each robot's own reward never credits the robot that did not deliver. Summing the list matches the cooperative task and gives both robots the same team target.",
+    "SARSA": "Each robot has its own 71-value observation and its own 6 actions. A joint action is one of 36 pairs. The environment returns a list of individual rewards, not a shared scalar. Tabular SARSA can index the 6 actions, or the 36 joint actions, but it cannot use the raw 71-value vector as a table key. The grid is 11x10, and the shelves and the request queue change the sensor bits. A practical SARSA state has to be a compact encoding or a function approximator. A positive team reward occurred on 0.0260% of steps. The random policy delivered on 12.00% of episodes (13 deliveries in 100 episodes). There is no negative reward on the INDIVIDUAL path: rewards start at 0 and a delivery adds 1 to the robot on that goal. Episodes run to max_steps=500. A delivery does not end the episode. The baseline finished with every episode terminated=True and any episode truncated=False. The last transition is marked terminated, so a standard bootstrap treats it as a true ending even though the cause is the step limit. The sensor covers a 3x3 window (sensor_range=1). Absolute x and y are in the vector, and goals are fixed at [[4, 10], [5, 10]], but goal cells are not a separate observation channel. Empty sensor cells still contain the UP direction one-hot. Forward requests that did not change the cell: 2313 at the boundary, 408 against a standing shelf while carrying, and 2038 rejected by the collision resolver. Those failures pay 0, the same as a successful step that does not deliver. Independent SARSA on each robot's own reward never credits the robot that did not deliver. Summing the list matches the cooperative task and gives both robots the same team target.",
+    "REINFORCE": "A categorical policy of 6 actions per robot matches the Tuple action space. The float32 vector can be the policy input; the declared Box bounds are infinite, while the observed values are small integers (integer-valued=True). Each robot has its own 71-value observation and its own 6 actions. A joint action is one of 36 pairs. The environment returns a list of individual rewards, not a shared scalar. REINFORCE credits a whole episode return, so the learning signal is the sum of the team rewards over 500 steps. A positive team reward occurred on 0.0260% of steps. The random policy delivered on 12.00% of episodes (13 deliveries in 100 episodes). There is no negative reward on the INDIVIDUAL path: rewards start at 0 and a delivery adds 1 to the robot on that goal. Most episode returns are 0, so most episodes produce a zero gradient. A delivery anywhere in the episode is spread across every earlier action. Episodes run to max_steps=500. A delivery does not end the episode. The baseline finished with every episode terminated=True and any episode truncated=False. The last transition is marked terminated, so a standard bootstrap treats it as a true ending even though the cause is the step limit. REINFORCE does not bootstrap, so the terminated flag at the step limit only ends the return sum. The sensor covers a 3x3 window (sensor_range=1). Absolute x and y are in the vector, and goals are fixed at [[4, 10], [5, 10]], but goal cells are not a separate observation channel. Empty sensor cells still contain the UP direction one-hot. Forward requests that did not change the cell: 2313 at the boundary, 408 against a standing shelf while carrying, and 2038 rejected by the collision resolver. Those failures pay 0, the same as a successful step that does not deliver. The same team sum should be the return for both robots, so a delivery by one robot can update the shared policy.",
+    "PPO": "A categorical policy of 6 actions per robot matches the Tuple action space, and the identical observation layout supports shared actor weights. Each robot has its own 71-value observation and its own 6 actions. A joint action is one of 36 pairs. The environment returns a list of individual rewards, not a shared scalar. The trainer has to decide whether the value target is one robot's reward or the sum. A positive team reward occurred on 0.0260% of steps. The random policy delivered on 12.00% of episodes (13 deliveries in 100 episodes). There is no negative reward on the INDIVIDUAL path: rewards start at 0 and a delivery adds 1 to the robot on that goal. The value function therefore stays near the measured mean return of 0.1300 until a delivery appears, and the advantage of that delivery is rare. A rollout has to cover the 500-step horizon because nothing else ends the episode. Episodes run to max_steps=500. A delivery does not end the episode. The baseline finished with every episode terminated=True and any episode truncated=False. The last transition is marked terminated, so a standard bootstrap treats it as a true ending even though the cause is the step limit. The sensor covers a 3x3 window (sensor_range=1). Absolute x and y are in the vector, and goals are fixed at [[4, 10], [5, 10]], but goal cells are not a separate observation channel. Empty sensor cells still contain the UP direction one-hot. A critic that sees both observations has information neither actor has alone. Forward requests that did not change the cell: 2313 at the boundary, 408 against a standing shelf while carrying, and 2038 rejected by the collision resolver. Those failures pay 0, the same as a successful step that does not deliver. Entropy is part of the exploration the random baseline shows is otherwise unlikely to deliver. Do not change the environment reward to create that signal."
+  }
+}

@@ -1,14 +1,19 @@
 """Shared warehouse for Q-learning, SARSA, REINFORCE, and PPO.
 
-This module only creates the existing ``rware-tiny-2ag-v2`` environment.
-It does not change the grid, the transitions, or the reward.
+This module creates the existing ``rware-tiny-2ag-v2`` environment. The
+grid and the delivery reward stay as they are. A forward or a backward
+into a standing shelf is turned into a wait before the warehouse moves,
+except the one step an empty robot takes from an open cell onto the shelf
+assigned to it.
 """
 
 import gymnasium as gym
 import rware
 
 from environment.config import (
+    BACKWARD,
     ENV_ID,
+    FORWARD,
     GRID_COLS,
     GRID_ROWS,
     MAX_STEPS,
@@ -22,15 +27,41 @@ from environment.config import (
 del rware
 
 
-def make_warehouse(render_mode=None):
-    """Return a new ``rware-tiny-2ag-v2`` environment.
+class _ShelfGuard(gym.Wrapper):
+    """Reject a forward or backward that enters or crosses a standing shelf.
+
+    The chosen action list is copied. Callers that recorded the original
+    move still see a robot that stayed in place, which is the same result
+    as a wall.
+    """
+
+    def step(self, actions):
+        from shared.action_mask import empty_shelf_backwards, empty_shelf_forwards
+
+        warehouse = self.unwrapped
+        chosen = [int(action) for action in actions]
+        for index, closed in enumerate(empty_shelf_forwards(warehouse)):
+            if closed and chosen[index] == FORWARD:
+                chosen[index] = NOOP
+        for index, closed in enumerate(empty_shelf_backwards(warehouse)):
+            if closed and chosen[index] == BACKWARD:
+                chosen[index] = NOOP
+        return self.env.step(tuple(chosen))
+
+
+def make_warehouse(render_mode=None, env_id=None):
+    """Return a warehouse from the installed simulator.
+
+    ``env_id`` defaults to ``rware-tiny-2ag-v2``, the layout the policies
+    were trained on. The shelf-forward guard still wraps it.
 
     ``reset(seed)`` returns ``(observations, info)``. ``observations`` is
     a tuple of two ``float32`` vectors, each of shape ``(71,)``. ``info``
     is an empty dict.
 
     ``step(actions)`` takes one action per robot, a tuple of two ints in
-    ``0..4``: no-op, forward, left, right, toggle load. It returns
+    ``0..5``: no operation, forward, backward, turn left, turn right, toggle
+    load. It returns
     ``observations, rewards, terminated, truncated, info``. ``rewards`` is
     a list of two numbers. A delivery pays ``1`` to the robot on that goal
     with the requested shelf, and ``0`` to the other robot. The team score
@@ -40,9 +71,12 @@ def make_warehouse(render_mode=None):
     ``truncated`` False. That flag is the time limit. A delivery does not
     end the episode.
     """
+    chosen = ENV_ID if env_id is None else env_id
     if render_mode is None:
-        return gym.make(ENV_ID)
-    return gym.make(ENV_ID, render_mode=render_mode)
+        env = gym.make(chosen)
+    else:
+        env = gym.make(chosen, render_mode=render_mode)
+    return _ShelfGuard(env)
 
 
 def check_contract():

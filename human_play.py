@@ -121,6 +121,8 @@ class InteractiveRWAREEnv:
             self.current_action = Action.RIGHT
         elif k == key.UP:
             self.current_action = Action.FORWARD
+        elif k == key.DOWN:
+            self.current_action = Action.BACKWARD
         elif k == key.P or k == key.L:
             self.current_action = Action.TOGGLE_LOAD
         elif k == key.SPACE:

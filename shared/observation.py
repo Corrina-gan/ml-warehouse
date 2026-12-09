@@ -2,9 +2,9 @@
 
 With parameter sharing, one network serves both robots. An agent-ID one-hot
 is appended so the network can tell them apart. Input row i is robot i:
-[71 warehouse values | 5 task offsets | one-hot of length N_AGENTS].
+[71 warehouse values | 7 task numbers | one-hot of length N_AGENTS].
 
-The 5 offsets come from shared.task_features. They are attached before the
+The 7 numbers come from shared.task_features. They are attached before the
 observation is stored, because the warehouse vector cannot see a requested
 shelf outside the 3x3 window or the delivery goals.
 """
@@ -76,6 +76,9 @@ def scale_destination_offsets(array, scale, coordinate_scale=1.0, requested_scal
     requested = float(requested_scale)
     if destination != 1.0:
         scaled[..., OBS_SIZE : OBS_SIZE + 4] *= np.float32(destination)
+        # The open path step sits just after the carrying-requested flag.
+        if scaled.shape[-1] >= OBS_SIZE + 7:
+            scaled[..., OBS_SIZE + 5 : OBS_SIZE + 7] *= np.float32(destination)
     if coordinate != 1.0:
         scaled[..., 0:2] *= np.float32(coordinate)
     if requested != 1.0:

@@ -1,0 +1,35 @@
+{
+  "env_id": "rware-tiny-2ag-v2",
+  "policy": "uniform random, one action drawn independently per robot",
+  "state_representation": "71 raw float32 observation values plus a 2-value agent-ID one-hot. No imputation and no scaling. Coordinates stay in grid units.",
+  "learning_signal": "sum of the two robot rewards",
+  "eda_seeds": "0..99, exploration of the environment only, not the test set",
+  "training_run_seeds": [
+    0,
+    1,
+    2
+  ],
+  "training_episode_seed_starts": [
+    0,
+    100000,
+    200000
+  ],
+  "evaluation_seeds": [
+    10000000,
+    10000001,
+    10000002,
+    10000003,
+    10000004,
+    10000005,
+    10000006,
+    10000007,
+    10000008,
+    10000009
+  ],
+  "compared_metric": "team_return_mean",
+  "also_reported": [
+    "success_rate",
+    "deliveries_mean",
+    "blocked_forward_rate"
+  ]
+}

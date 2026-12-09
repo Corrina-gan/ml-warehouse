@@ -1,7 +1,7 @@
 """Policy and baseline networks for REINFORCE.
 
 The policy reads one robot's prepared observation and returns logits for the
-five warehouse actions. The same weights serve both robots. The agent-ID
+six warehouse actions. The same weights serve both robots. The agent-ID
 one-hot is already in the input, so the shared policy can still tell the
 robots apart.
 
@@ -70,6 +70,33 @@ class Policy(nn.Module):
             raise ValueError(f"expected features of shape (robots, steps, {INPUT_DIM}), got {tuple(features.shape)}")
         remembered, memory = self.memory(self.encoder(features), memory)
         return self.policy(remembered), memory
+
+
+class FeedforwardPolicy(nn.Module):
+    """The policy in the saved 100,000-step files: tanh layers, then a head.
+
+    Those checkpoints were written before the GRU. forward uses the same
+    call as Policy, and the memory argument is returned unchanged.
+    """
+
+    def __init__(self, hidden=HIDDEN):
+        super().__init__()
+        blocks = []
+        in_features = INPUT_DIM
+        for width in _hidden_widths(hidden):
+            blocks.append(_orthogonal(nn.Linear(in_features, width), gain=np.sqrt(2)))
+            blocks.append(nn.Tanh())
+            in_features = width
+        self.trunk = nn.Sequential(*blocks)
+        self.policy = _orthogonal(nn.Linear(in_features, N_ACTIONS), gain=0.01)
+
+    def forward(self, features, memory=None):
+        """features: (robots, steps, INPUT_DIM) -> logits (robots, steps, N_ACTIONS), memory."""
+        if features.ndim != 3 or features.shape[2] != INPUT_DIM:
+            raise ValueError(f"expected features of shape (robots, steps, {INPUT_DIM}), got {tuple(features.shape)}")
+        flat = features.reshape(-1, INPUT_DIM)
+        logits = self.policy(self.trunk(flat)).reshape(*features.shape[:-1], N_ACTIONS)
+        return logits, memory
 
 
 class Baseline(nn.Module):

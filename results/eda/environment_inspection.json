@@ -1,0 +1,337 @@
+{
+  "env_id": "rware-tiny-2ag-v2",
+  "registration_kwargs": {
+    "column_height": 8,
+    "shelf_rows": 1,
+    "shelf_columns": 3,
+    "n_agents": 2,
+    "msg_bits": 0,
+    "sensor_range": 1,
+    "request_queue_size": 2,
+    "max_inactivity_steps": null,
+    "max_steps": 500,
+    "reward_type": "INDIVIDUAL"
+  },
+  "wrapper": "_ShelfGuard",
+  "grid_rows": 11,
+  "grid_columns": 10,
+  "n_agents": 2,
+  "n_shelves": 32,
+  "storage_cells": [
+    [
+      1,
+      1
+    ],
+    [
+      2,
+      1
+    ],
+    [
+      7,
+      1
+    ],
+    [
+      8,
+      1
+    ],
+    [
+      1,
+      2
+    ],
+    [
+      2,
+      2
+    ],
+    [
+      7,
+      2
+    ],
+    [
+      8,
+      2
+    ],
+    [
+      1,
+      3
+    ],
+    [
+      2,
+      3
+    ],
+    [
+      7,
+      3
+    ],
+    [
+      8,
+      3
+    ],
+    [
+      1,
+      4
+    ],
+    [
+      2,
+      4
+    ],
+    [
+      7,
+      4
+    ],
+    [
+      8,
+      4
+    ],
+    [
+      1,
+      5
+    ],
+    [
+      2,
+      5
+    ],
+    [
+      7,
+      5
+    ],
+    [
+      8,
+      5
+    ],
+    [
+      1,
+      6
+    ],
+    [
+      2,
+      6
+    ],
+    [
+      7,
+      6
+    ],
+    [
+      8,
+      6
+    ],
+    [
+      1,
+      7
+    ],
+    [
+      2,
+      7
+    ],
+    [
+      7,
+      7
+    ],
+    [
+      8,
+      7
+    ],
+    [
+      1,
+      8
+    ],
+    [
+      2,
+      8
+    ],
+    [
+      7,
+      8
+    ],
+    [
+      8,
+      8
+    ]
+  ],
+  "shelves_match_storage": true,
+  "goals": [
+    [
+      4,
+      10
+    ],
+    [
+      5,
+      10
+    ]
+  ],
+  "goals_are_highways": true,
+  "shelves_on_goals": 0,
+  "seed0_robots": [
+    {
+      "x": 2,
+      "y": 9,
+      "direction": "DOWN",
+      "carrying": false,
+      "on_highway": true,
+      "on_goal": false
+    },
+    {
+      "x": 0,
+      "y": 7,
+      "direction": "DOWN",
+      "carrying": false,
+      "on_highway": true,
+      "on_goal": false
+    }
+  ],
+  "seed0_requests": [
+    [
+      7,
+      1
+    ],
+    [
+      2,
+      1
+    ]
+  ],
+  "seed0_shelves": [
+    [
+      1,
+      1
+    ],
+    [
+      2,
+      1
+    ],
+    [
+      7,
+      1
+    ],
+    [
+      8,
+      1
+    ],
+    [
+      1,
+      2
+    ],
+    [
+      2,
+      2
+    ],
+    [
+      7,
+      2
+    ],
+    [
+      8,
+      2
+    ],
+    [
+      1,
+      3
+    ],
+    [
+      2,
+      3
+    ],
+    [
+      7,
+      3
+    ],
+    [
+      8,
+      3
+    ],
+    [
+      1,
+      4
+    ],
+    [
+      2,
+      4
+    ],
+    [
+      7,
+      4
+    ],
+    [
+      8,
+      4
+    ],
+    [
+      1,
+      5
+    ],
+    [
+      2,
+      5
+    ],
+    [
+      7,
+      5
+    ],
+    [
+      8,
+      5
+    ],
+    [
+      1,
+      6
+    ],
+    [
+      2,
+      6
+    ],
+    [
+      7,
+      6
+    ],
+    [
+      8,
+      6
+    ],
+    [
+      1,
+      7
+    ],
+    [
+      2,
+      7
+    ],
+    [
+      7,
+      7
+    ],
+    [
+      8,
+      7
+    ],
+    [
+      1,
+      8
+    ],
+    [
+      2,
+      8
+    ],
+    [
+      7,
+      8
+    ],
+    [
+      8,
+      8
+    ]
+  ],
+  "column_height": 8,
+  "sensor_range": 1,
+  "msg_bits": 0,
+  "request_queue_size": 2,
+  "normalised_coordinates": false,
+  "fast_obs": true,
+  "reward_type": "INDIVIDUAL",
+  "reward_range": [
+    0.0,
+    1.0
+  ],
+  "max_steps": 500,
+  "max_inactivity_steps": null,
+  "reset_info": {},
+  "reward_mechanism": "RewardType.INDIVIDUAL starts each step at 0 for every robot. When a requested shelf is on a goal, the robot standing on that goal receives +1 and the shelf is replaced in the request queue. The other robot's reward stays 0. This branch does not subtract.",
+  "termination": "max_steps is 500. max_inactivity_steps is None, so an idle stretch does not end the episode. When the limit is reached, step returns terminated True and truncated False. A delivery does not set the terminated flag."
+}

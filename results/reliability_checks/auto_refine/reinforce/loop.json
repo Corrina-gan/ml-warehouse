@@ -1,0 +1,68 @@
+{
+  "algorithm": "REINFORCE",
+  "key": "reinforce",
+  "max_rounds": 3,
+  "rounds_trained": 2,
+  "steps_per_round": 5000,
+  "source": "tuned settings",
+  "run_seed": 0,
+  "validation_seeds": [
+    2000000,
+    2000001,
+    2000002
+  ],
+  "stop": "no improvement over the best validation mean",
+  "best_round": 0,
+  "best_checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\reinforce\\best\\reinforce.pt",
+  "rounds": [
+    {
+      "trial": 2,
+      "tuned": {
+        "learning_rate": 0.004,
+        "gamma": 0.99,
+        "entropy_coef_start": 0.03,
+        "entropy_coef_end": 0.001,
+        "hidden": [
+          128,
+          128
+        ],
+        "baseline_rate": 0.003,
+        "forward_bias": 2.0
+      },
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\reinforce\\round_00\\seed_0\\reinforce.pt",
+      "team_return_mean": 0.0,
+      "deliveries_mean": 0.0,
+      "success_rate": 0.0,
+      "blocked_forward_rate": 0.0,
+      "round": 0,
+      "problems": [
+        "no_delivery"
+      ]
+    },
+    {
+      "trial": 1,
+      "tuned": {
+        "learning_rate": 0.001,
+        "gamma": 0.99,
+        "entropy_coef_start": 0.03,
+        "entropy_coef_end": 0.001,
+        "hidden": [
+          128,
+          128
+        ],
+        "baseline_rate": 0.003,
+        "forward_bias": 2.0
+      },
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\reinforce\\round_01\\seed_0\\reinforce.pt",
+      "team_return_mean": 0.0,
+      "deliveries_mean": 0.0,
+      "success_rate": 0.0,
+      "blocked_forward_rate": 0.0,
+      "round": 1,
+      "problems": [
+        "no_delivery"
+      ]
+    }
+  ],
+  "remark": "REINFORCE trained 2 rounds of 5000 steps, with a cap of 3. The best validation mean is 0.00 from round 0 (trial 2). The loop stopped because: no improvement over the best validation mean."
+}

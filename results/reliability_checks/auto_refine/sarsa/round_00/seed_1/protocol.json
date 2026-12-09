@@ -1,0 +1,28 @@
+{
+  "algorithm": "SARSA",
+  "run_seed": 1,
+  "first_episode_seed": 100000,
+  "learning_signal": "each robot's warehouse reward plus its own stage bonus: +0.05 per cell closer to the shelf assigned to that robot, +0.20 for picking that shelf up, +0.05 per cell closer to a goal while carrying it, and -0.05 when a forward or a backward is blocked. A missed load toggle is not charged. Each cell farther from the current target pays -0.05 when a closer cell was open. A step around a blocked cell is not charged, and those cells are not paid back. A turn that stays at the same distance pays 0. A second action that stays on the same cell, a step back onto the cell just left, or a six-step pace inside two cells, pays -0.05. A delivery is the warehouse reward of 1, and the bonus does not add that 1 again. The logged team reward and the evaluation score are the warehouse sum only.",
+  "observation": "71 warehouse values plus the offset to the shelf assigned to that robot. A shelf another robot is carrying is excluded. The closer empty robot keeps its nearest shelf, and the other empty robot is sent to the other request. After that shelf is picked up, the offset switches to the nearest goal. The goal offset is zero before the pickup. The last two numbers are the first step of an open path to that target, around shelves and the other robot.",
+  "parameter_sharing": true,
+  "representation": "one shared Q-table. Each robot is a compact key: x, y, direction, carrying, requested_here, agent_ahead, shelf_ahead, requested_ahead, shelf_dx, shelf_dy, goal_dx, goal_dy, path_dx, path_dy. Greedy evaluation is argmax, with ties broken by the lowest action id.",
+  "update": "On a continuing step, Q(s, a) moves toward reward + gamma * Q(s', a'), where a' is the epsilon-greedy action selected for s'. That same a' is executed next. On a true terminal, the target is the reward alone. is_true_terminal stays false at the 500-step limit, so the last step bootstraps and the episode then resets.",
+  "exploration": "glie",
+  "settings": {
+    "gamma": 0.99,
+    "alpha": 0.1,
+    "epsilon_start": 1.0,
+    "epsilon_min": 0.0,
+    "epsilon_schedule": "glie",
+    "initial_q": 0.0,
+    "total_env_steps": 5000,
+    "eval_every_steps": 0,
+    "planned_episodes": 10
+  },
+  "eval_episodes": 3,
+  "final_team_return_mean": 0.3333333333333333,
+  "trained_env_steps": 5000,
+  "extended": false,
+  "extended_team_return_mean": null,
+  "elapsed_seconds": 4.145
+}

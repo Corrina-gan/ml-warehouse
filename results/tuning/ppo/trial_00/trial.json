@@ -1,0 +1,90 @@
+{
+  "trial": 0,
+  "algorithm": "PPO",
+  "steps": 100000,
+  "run_seeds": [
+    0,
+    1,
+    2
+  ],
+  "validation_seeds": [
+    2000000,
+    2000001,
+    2000002,
+    2000003,
+    2000004
+  ],
+  "tuned": {
+    "learning_rate": 0.0003,
+    "gamma": 0.99,
+    "rollout_steps": 500,
+    "minibatch_size": 250,
+    "epochs": 4,
+    "clip_eps": 0.2,
+    "entropy_coef_start": 0.02,
+    "entropy_coef_end": 0.001,
+    "forward_bias": 0.0
+  },
+  "per_seed": [
+    {
+      "seed": 0,
+      "training_reward_sum": 155.0,
+      "training_deliveries": 96,
+      "team_return_mean": 1.6,
+      "team_return_std": 1.140175425099138,
+      "success_rate": 0.8,
+      "deliveries_mean": 1.6,
+      "blocked_forward_rate": 0.0002440214738897023,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    },
+    {
+      "seed": 1,
+      "training_reward_sum": 109.0,
+      "training_deliveries": 86,
+      "team_return_mean": 1.0,
+      "team_return_std": 1.224744871391589,
+      "success_rate": 0.6,
+      "deliveries_mean": 1.0,
+      "blocked_forward_rate": 0.0009096422073984233,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    },
+    {
+      "seed": 2,
+      "training_reward_sum": 177.0,
+      "training_deliveries": 104,
+      "team_return_mean": 1.2,
+      "team_return_std": 1.0954451150103321,
+      "success_rate": 0.8,
+      "deliveries_mean": 1.2,
+      "blocked_forward_rate": 0.0010443864229765013,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    }
+  ],
+  "team_return_mean": 1.2666666666666666,
+  "team_return_std": 0.3055050463303894,
+  "success_rate": 0.7333333333333334,
+  "deliveries_mean": 1.2666666666666666,
+  "blocked_forward_rate": 0.0007326833680882089,
+  "training_reward_sum": 441.0,
+  "training_deliveries": 286,
+  "complete": true,
+  "reused_baseline": true
+}

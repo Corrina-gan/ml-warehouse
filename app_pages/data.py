@@ -15,6 +15,10 @@ OUTCOME_LABELS = {
     "forward_boundary": "Forward, boundary",
     "forward_blocked_shelf": "Forward, shelf block",
     "forward_blocked_collision": "Forward, collision",
+    "backward_moved": "Backward, moved",
+    "backward_boundary": "Backward, boundary",
+    "backward_blocked_shelf": "Backward, shelf block",
+    "backward_blocked_collision": "Backward, collision",
     "toggle_pickup": "Toggle, pickup",
     "toggle_drop": "Toggle, drop",
     "toggle_empty": "Toggle, empty cell",
@@ -22,8 +26,14 @@ OUTCOME_LABELS = {
 }
 
 
-@st.cache_data
 def load_csv(name: str) -> pd.DataFrame:
+    path = RESULTS / name
+    return _read_csv(name, path.stat().st_mtime_ns)
+
+
+@st.cache_data
+def _read_csv(name: str, mtime_ns: int) -> pd.DataFrame:
+    del mtime_ns
     return pd.read_csv(RESULTS / name)
 
 

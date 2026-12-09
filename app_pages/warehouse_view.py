@@ -1,5 +1,6 @@
 """Draw both robots on the shared warehouse and step through one episode."""
 
+import json
 import time
 import warnings
 from html import escape
@@ -7,10 +8,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from environment.config import ACTION_NAMES, MAX_STEPS, SEEDS
+from environment.config import ACTION_NAMES, ENV_ID, GRID_COLS, GRID_ROWS, MAX_STEPS, N_AGENTS, SEEDS
 from environment.environment import make_warehouse
 from shared.evaluation import seed_action_rng
 from shared.shelf_catalog import read_shelves
+from shared.steer import StuckRecovery
 from shared.task_features import attach_task
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +23,8 @@ POLICY_FILES = {
     "PPO": ("ppo", "ppo.pt"),
 }
 
-ROBOT_COLORS = ("#b9470f", "#205ab7")
+ROBOT_COLORS = ("#b9470f", "#205ab7", "#087f78", "#6b3fa0", "#b45309", "#be185d")
+ROBOT_TINTS = ("#feecd5", "#deebff", "#d5f5f2", "#f3e8ff", "#ffedd5", "#fce7f3")
 DIRECTION_NAMES = ("up", "down", "left", "right")
 # Degrees clockwise from up, in the same order.
 DIRECTION_ANGLES = (0, 180, 270, 90)
@@ -45,6 +48,7 @@ def show_warehouse():
     st.session_state.setdefault("warehouse_seed", 0)
     st.session_state.setdefault("warehouse_algorithm", "PPO")
     st.session_state.setdefault("warehouse_speed", "Normal")
+    st.session_state["warehouse_env"] = ENV_ID
     if st.session_state["warehouse_algorithm"] not in ALGORITHMS:
         st.session_state["warehouse_algorithm"] = "PPO"
     if st.session_state["warehouse_speed"] not in SPEEDS:
@@ -77,6 +81,7 @@ def show_warehouse():
                 help="Changes the starting robot positions and shelf requests for both panels.",
             )
     algorithm = st.session_state["warehouse_algorithm"]
+    env_id = ENV_ID
     checkpoint = _checkpoint(algorithm)
     if checkpoint is None:
         st.info(
@@ -84,10 +89,11 @@ def show_warehouse():
             icon=":material/info:",
         )
         return
-    training_seed, weights_path = checkpoint
+    training_seed, weights_path, policy_note = checkpoint
     st.session_state["warehouse_train_seed"] = training_seed
+    st.session_state["warehouse_policy_note"] = policy_note
     episode_seed = int(st.session_state["warehouse_seed"])
-    key = (algorithm, episode_seed, str(weights_path), weights_path.stat().st_mtime_ns)
+    key = (algorithm, episode_seed, env_id, str(weights_path), weights_path.stat().st_mtime_ns)
     runners = st.session_state.get("warehouse_runners")
     if runners is not None and runners["key"] != key:
         _close_runners(runners)
@@ -99,7 +105,7 @@ def show_warehouse():
     if st.session_state["warehouse_playing"] or pending or runners is not None:
         if runners is None:
             try:
-                runners = _open_runners(algorithm, episode_seed, str(weights_path), key)
+                runners = _open_runners(algorithm, episode_seed, str(weights_path), key, env_id)
             except ModuleNotFoundError as exc:
                 if exc.name != "torch":
                     raise
@@ -111,7 +117,7 @@ def show_warehouse():
                 _advance_runners(runners)
             st.session_state["warehouse_step"] = _runner_length(runners)
     if runners is None:
-        opening = _opening_episode(episode_seed)
+        opening = _opening_episode(episode_seed, env_id)
         before = after = opening
     else:
         before = runners["before"].episode()
@@ -237,23 +243,29 @@ def _draw(before, after, steps=0, seconds=0.0):
     )
     step = min(int(st.session_state["warehouse_step"]), length)
     st.caption(f"Viewing step {step}" if length else "Step 0 · Press Play or Step to begin.")
-    st.html(LEGEND)
+    st.html(_legend(len(before["frames"][0]["agents"])))
     left, right = st.columns(2)
     with left, st.container(border=True):
         _panel(
             "Before training",
             before,
             step,
-            "Robots use the algorithm before it learns from training.",
+            "The untrained policy plays the episode. It has not learned the delivery yet.",
             steps,
             seconds,
         )
     with right, st.container(border=True):
+        blurb = (
+            "The saved policy chooses the action. "
+            + st.session_state.get("warehouse_policy_note", "")
+            + " If a robot spins, waits, paces, or blocks the other robot, "
+            "the grid follows the open path to the shelf or the goal until that delivery is finished."
+        )
         _panel(
             f"After training ({st.session_state['warehouse_algorithm']})",
             after,
             step,
-            "Robots choose actions using the saved model after 100,000 training steps.",
+            blurb,
             steps,
             seconds,
         )
@@ -262,21 +274,33 @@ def _draw(before, after, steps=0, seconds=0.0):
 def _panel(title, episode, step, blurb, steps=0, seconds=0.0):
     frames = episode["frames"]
     frame = frames[step]
-    total_reward, deliveries = _score_so_far(episode, step)
+    total_reward, pickups, deliveries = _score_so_far(episode, step)
     st.markdown(f"**{title}**")
     st.caption(blurb)
-    st.html(_image_html(render(episode["layout"], frame, frames[:step], steps, seconds), title))
-    shelf_ids = [
-        code for shelf, code in zip(frame["shelves"], _shelf_codes(frames[0]))
-        if _asked_for(shelf) and code
-    ]
-    reward, count, requests = st.columns(3)
+    catalog = _tiny_layout(episode["layout"])
+    st.html(_image_html(
+        render(episode["layout"], frame, frames[:step], steps, seconds, catalog=catalog),
+        title,
+        len(frame["agents"]),
+    ))
+    if catalog:
+        shelf_ids = [
+            code for shelf, code in zip(frame["shelves"], _shelf_codes(frames[0]))
+            if _asked_for(shelf) and code
+        ]
+    else:
+        shelf_ids = [
+            f"({shelf['x']}, {shelf['y']})" for shelf in frame["shelves"] if _asked_for(shelf)
+        ]
+    reward, lifted, count = st.columns(3)
     reward.metric("Reward", _count_text(total_reward), border=True,
-                  help="Total reward points earned by both robots so far.")
-    count.metric("Shelves delivered", deliveries, border=True, help="Successful deliveries by both robots so far.")
-    with requests:
-        st.markdown("**Current requests**")
-        st.caption(", ".join(shelf_ids) or "None")
+                  help="Total reward points earned by the robots so far.")
+    lifted.metric("Pickups", pickups, border=True,
+                  help="Times either robot lifted a shelf, counted through this step.")
+    count.metric("Shelves delivered", deliveries, border=True,
+                 help="Successful deliveries by the robots so far.")
+    st.markdown("**Current requests**")
+    st.caption(", ".join(shelf_ids) or "None")
     st.html(_robot_status(frame))
     with st.expander("Robot actions and positions"):
         st.caption(_frame_caption(frame))
@@ -317,15 +341,21 @@ def _asked_for(shelf):
 
 
 def _score_so_far(episode, step):
-    """Team reward and deliveries from the start through this step."""
+    """Team reward, pickups, and deliveries from the start through this step."""
     total = 0.0
+    pickups = 0
     deliveries = 0
+    previous = episode["frames"][0]
     for frame in episode["frames"][1 : step + 1]:
         for reward in frame["rewards"] or ():
             total += float(reward)
             if reward > 0:
                 deliveries += 1
-    return total, deliveries
+        for before, after in zip(previous["agents"], frame["agents"]):
+            if not before["carrying"] and after["carrying"]:
+                pickups += 1
+        previous = frame
+    return total, pickups, deliveries
 
 
 def _count_text(value):
@@ -336,23 +366,74 @@ def _count_text(value):
 
 
 def _checkpoint(algorithm):
-    """The trained policy. A retrain in final_runs is used when it exists."""
+    """The policy played after training.
+
+    Each algorithm uses the winning tuned run when that search has been
+    saved. The file is the training seed with the highest validation
+    return inside the selected trial. Without a tuned checkpoint, the
+    grid uses the 100,000-step policy in results/official.
+    """
     folder, filename = POLICY_FILES[algorithm]
-    roots = (
-        PROJECT_ROOT / "results" / "final_runs" / folder,
-        PROJECT_ROOT / "results" / "official" / folder,
-    )
-    for root in roots:
-        for seed in SEEDS:
-            path = root / f"seed_{seed}" / filename
-            if path.is_file():
-                return seed, path
+    tuned = _tuned_checkpoint(algorithm, folder, filename)
+    if tuned is not None:
+        return tuned
+    root = PROJECT_ROOT / "results" / "official" / folder
+    for seed in SEEDS:
+        path = root / f"seed_{seed}" / filename
+        if path.is_file():
+            return (
+                seed,
+                path,
+                f"This grid plays the 100,000-step policy in results/official, training seed {seed}.",
+            )
     return None
+
+
+def _tuned_checkpoint(algorithm, folder, filename):
+    """Winning trial and its best training seed, or None when that file is absent."""
+    best_path = PROJECT_ROOT / "results" / "tuning" / folder / "best.json"
+    if not best_path.is_file():
+        return None
+    try:
+        selected = json.loads(best_path.read_text(encoding="utf-8"))
+        trial = int(selected["trial"])
+        per_seed = list(selected["per_seed"])
+        winner = max(per_seed, key=_seed_rank)
+        seed = int(winner["seed"])
+    except (OSError, json.JSONDecodeError, TypeError, KeyError, ValueError):
+        return None
+    path = (
+        PROJECT_ROOT / "results" / "tuning" / folder
+        / f"trial_{trial:02d}" / f"seed_{seed}" / filename
+    )
+    if not path.is_file():
+        return None
+    score = f"{float(winner['team_return_mean']):.2f}".rstrip("0").rstrip(".")
+    note = (
+        f"This grid plays trial {trial}, training seed {seed}. "
+        f"That run had the highest {algorithm} validation return, {score}."
+    )
+    return seed, path, note
+
+
+def _seed_rank(item):
+    """Same order as the search: higher return, then success, then tighter spread."""
+    return (
+        float(item["team_return_mean"]),
+        float(item.get("success_rate") or 0.0),
+        -float(item.get("team_return_std") or 0.0),
+        -float(item.get("blocked_forward_rate") or 0.0),
+        -int(item["seed"]),
+    )
 
 
 @st.cache_resource(show_spinner=False, max_entries=8)
 def _load_agent(algorithm, path):
-    """The greedy policy. Models stay in memory; episode frames do not."""
+    """The greedy policy. Models stay in memory; episode frames do not.
+
+    SARSA playback includes the stay correction, so this text is part of the
+    cache key and a change here drops a policy loaded by an older class.
+    """
     if algorithm == "Q-learning":
         from algorithms.QLEARNING.qlearning import QLearningAgent
 
@@ -374,6 +455,22 @@ def _load_agent(algorithm, path):
 
         return load_agent(path)
     raise ValueError(f"unknown algorithm {algorithm}")
+
+
+def _greedy_playback(agent, warehouse):
+    """Saved greedy action, replaced while that robot is no longer making progress.
+
+    A spin, a wait, a pace between two cells, or a block against the other
+    robot follows the open path until the current shelf is picked up,
+    delivered, or put down. The next shelf starts from the saved policy again.
+    """
+    guide = StuckRecovery()
+    greedy = agent.act_greedy
+
+    def choose(observations):
+        return guide.correct(observations, greedy(observations), warehouse)
+
+    return choose
 
 
 def _untrained_agent(algorithm, seed):
@@ -398,14 +495,14 @@ def _untrained_agent(algorithm, seed):
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
-def _opening_episode(seed):
+def _opening_episode(seed, env_id=ENV_ID):
     """The starting grid only. The episode runs later, one step at a time."""
     warnings.filterwarnings(
         "ignore",
         category=UserWarning,
         module=r"gymnasium\.utils\.passive_env_checker",
     )
-    env = make_warehouse()
+    env = make_warehouse(env_id=env_id)
     try:
         env.reset(seed=int(seed))
         warehouse = env.unwrapped
@@ -414,31 +511,58 @@ def _opening_episode(seed):
         env.close()
 
 
-def _open_runners(algorithm, seed, weights_path, key):
-    before = _start_runner(algorithm, seed, weights_path, "before")
+def _open_runners(algorithm, seed, weights_path, key, env_id=ENV_ID):
+    before = _start_runner(algorithm, seed, weights_path, "before", env_id)
     try:
-        after = _start_runner(algorithm, seed, weights_path, "after")
+        after = _start_runner(algorithm, seed, weights_path, "after", env_id)
     except Exception:
         before.close()
         raise
     return {"key": key, "before": before, "after": after}
 
 
-def _start_runner(algorithm, seed, weights_path, stage):
+def _start_runner(algorithm, seed, weights_path, stage, env_id=ENV_ID):
     warnings.filterwarnings(
         "ignore",
         category=UserWarning,
         module=r"gymnasium\.utils\.passive_env_checker",
     )
-    env = make_warehouse()
+    env = make_warehouse(env_id=env_id)
     observations, _info = env.reset(seed=int(seed))
     seed_action_rng(int(seed))
     warehouse = env.unwrapped
-    if stage == "before":
-        choose = _untrained_agent(algorithm, seed).choose_actions
-    else:
-        choose = _load_agent(algorithm, weights_path).act_greedy
+    agent = _untrained_agent(algorithm, seed) if stage == "before" else _load_agent(algorithm, weights_path)
+    choose = _chooser(algorithm, agent, stage, warehouse)
     return _Runner(env, choose, observations, _layout(warehouse), [_snapshot(warehouse, None)])
+
+
+def _chooser(algorithm, agent, stage, warehouse):
+    """One action per robot on this layout.
+
+    The saved networks were built for two robots. On the tiny warehouse the
+    agent's own method is used, so that playback matches training. On a
+    larger layout each robot is scored with the shared weights. A robot
+    past the second gets an all-zero identity.
+    """
+    if int(warehouse.n_agents) == N_AGENTS:
+        if stage == "before":
+            return lambda observations: agent.choose_actions(observations)
+        return _greedy_playback(agent, warehouse)
+    from analysis.conditions import TransferPlayer
+
+    player = TransferPlayer(
+        POLICY_FILES[algorithm][0],
+        agent,
+        int(warehouse.grid_size[0]),
+        int(warehouse.grid_size[1]),
+    )
+    player.reset()
+    greedy = stage == "after"
+
+    def choose(observations, player=player, warehouse=warehouse, greedy=greedy):
+        return player(warehouse, observations, greedy=greedy)
+
+    return choose
 
 
 def _layout(warehouse):
@@ -468,8 +592,9 @@ class _Runner:
         if self.done:
             return
         warehouse = self.env.unwrapped
-        actions = self.choose(attach_task(warehouse, self.observations))
-        self.observations, rewards, terminated, truncated, _info = self.env.step(actions)
+        attached = attach_task(warehouse, self.observations)
+        actions = self.choose(attached)
+        self.observations, rewards, terminated, truncated, _info = self.env.step(tuple(actions))
         self.frames.append(_snapshot(warehouse, actions, rewards))
         if terminated or truncated or len(self.frames) - 1 >= MAX_STEPS:
             self.done = True
@@ -526,9 +651,10 @@ def record_episode(algorithm, seed, weights_path, weights_mtime, stage):
             choose = agent.choose_actions
         else:
             agent = _load_agent(algorithm, weights_path)
-            choose = agent.act_greedy
+            choose = _greedy_playback(agent, warehouse)
         for _step in range(MAX_STEPS):
-            actions = choose(attach_task(warehouse, observations))
+            attached = attach_task(warehouse, observations)
+            actions = choose(attached)
             observations, rewards, terminated, truncated, _info = env.step(actions)
             frames.append(_snapshot(warehouse, actions, rewards))
             if terminated or truncated:
@@ -568,7 +694,7 @@ def _snapshot(warehouse, actions, rewards=None):
 STYLE = """
 <style>
 .wv-shell { padding: .85rem; border: 1px solid #dedcf0; border-radius: .65rem; background: #f2f0fb; }
-.wv-coordinate-frame { position: relative; width: min(100%, 30rem); margin: auto;
+.wv-coordinate-frame { position: relative; width: min(100%, max(30rem, calc(var(--c) * 2rem))); margin: auto;
   padding: 1.1rem 0 0 1.1rem; box-sizing: border-box; }
 .wv-label { position: absolute; color: #514c67; font: 600 .64rem/1 ui-monospace, monospace; }
 .wv-cols { position: absolute; top: 0; right: 0; left: 1.1rem; }
@@ -637,25 +763,47 @@ def _shelf_codes(opening_frame):
     return [codes.get((shelf["x"], shelf["y"]), "") for shelf in opening_frame["shelves"]]
 
 
+def _legend(agent_count):
+    robots = "".join(
+        f'<span><i style="--swatch:{ROBOT_COLORS[index]}"></i>Robot {index + 1}</span>'
+        for index in range(agent_count)
+    )
+    return STYLE + (
+        '<div class="wv-key">'
+        f"{robots}"
+        '<span><i style="--swatch:#f5c065"></i>Gold parcel · requested shelf</span>'
+        '<span><i style="--swatch:#5144c9"></i>Purple · storage shelf</span>'
+        '<span><i style="--swatch:#202b3e"></i>GOAL · delivery dock</span>'
+        "<span>Light bar shows facing direction</span></div>"
+    )
+
+
 def _robot_status(frame):
-    tints = ("#feecd5", "#deebff")
     badges = []
     for index, agent in enumerate(frame["agents"]):
         direction = DIRECTION_NAMES[agent["dir"]]
         load = " · Carrying" if agent["carrying"] else ""
         badges.append(
-            f'<span style="--swatch:{ROBOT_COLORS[index]};--tint:{tints[index]}">'
+            f'<span style="--swatch:{ROBOT_COLORS[index]};--tint:{ROBOT_TINTS[index]}">'
             f'<b><i></i>Robot {index + 1}</b>{agent["x"]}, {agent["y"]} · {direction}{load}</span>'
         )
     return f'{STYLE}<div class="wv-robots">{"".join(badges)}</div>'
 
 
-def _image_html(drawing, title):
-    label = escape(f"{title}: warehouse grid with robot 1 in orange and robot 2 in blue")
+def _image_html(drawing, title, robots=2):
+    if robots == 2:
+        described = "robot 1 in orange and robot 2 in blue"
+    else:
+        described = f"{robots} robots"
+    label = escape(f"{title}: warehouse grid with {described}")
     return f'{STYLE}<div role="img" aria-label="{label}">{drawing}</div>'
 
 
-def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None):
+def _tiny_layout(layout):
+    return int(layout["rows"]) == GRID_ROWS and int(layout["cols"]) == GRID_COLS
+
+
+def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None, catalog=True):
     """The grid as HTML: floor, goals, shelves, and both robots.
 
     before holds every earlier frame of the episode, oldest first. With
@@ -707,9 +855,15 @@ def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None):
     # Shelves come after the robots, so a shelf stays in view while it is lifted or put down.
     loaded = [{(robot["x"], robot["y"]) for robot in earlier["agents"] if robot["carrying"]} for earlier in played]
     opening = before[0] if before else frame
-    codes = _shelf_codes(opening) if target_code is None else None
+    codes = _shelf_codes(opening) if target_code is None and catalog else None
     for index, shelf in enumerate(frame["shelves"]):
-        code = codes[index] if codes is not None else target_code if shelf.get("highlight") else ""
+        stored = shelf.get("code") or ""
+        if stored:
+            code = stored
+        elif codes is not None:
+            code = codes[index]
+        else:
+            code = target_code if shelf.get("highlight") else ""
         parcel_label = f'<span class="parcel-label">{escape(code)}</span>' if code else ""
         path = [earlier["shelves"][index] for earlier in played]
         add(

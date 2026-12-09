@@ -36,27 +36,30 @@ def _show_shortlist(report):
         best = float(overview["Greedy team return"].max())
         if best > 0:
             st.write(
-                f"The highest average team reward on the test runs was **{best:.2f}**. "
-                "Algorithms are ranked by their test score first."
+                f"The highest average team reward on the default test runs was **{best:.2f}**. "
+                "The two names above are the recommended order for further refinement. "
+                "The saved hyperparameter search already covers all four algorithms."
             )
         else:
             st.write(
                 "None of the saved policies earned a positive average test reward. "
-                "The shortlist uses training evidence to decide which algorithms to improve next."
+                "The two names above still follow the full shortlist ranking. "
+                "The saved hyperparameter search already covers all four algorithms."
             )
 
     with st.expander("Why these algorithms were selected"):
         st.markdown(
-            "The main score is **greedy team return**. It means the average total "
-            "reward from both robots on separate test runs, where they use "
-            "their learned action choices."
+            "The shortlist keeps the **top two** baselines. "
+            "They are ranked on team return, success rate, and deliveries, "
+            "on how much those returns vary across seeds, on the greedy return "
+            "between 20,000 and 50,000 steps, on whether the algorithm stores a "
+            "Q-table, and on deliveries when the saved policy is played on "
+            "another warehouse layout."
         )
         st.markdown(
-            "With a positive top score, algorithms are ordered by test reward, "
-            "then by training deliveries, then by whether their action values can be read. "
-            "With no positive top score, an algorithm qualifies only if it found a delivery "
-            "in every available training run. Those candidates are ordered by "
-            "training deliveries, with readable action values used to break ties."
+            "The default tuning command searches Q-learning, SARSA, REINFORCE, and PPO. "
+            "Passing `shortlist` searches only these two. "
+            "Naming one algorithm tunes only that algorithm."
         )
         for remark in report["remarks"]:
             st.write(remark)
@@ -125,12 +128,18 @@ def _show_evidence(report):
         st.dataframe(report["approaches"], hide_index=True, width="stretch")
 
 
+CURRENT_VOTE = ("Q-learning", "SARSA", "REINFORCE", "PPO")
+
+
 def _show_combined_policy():
     st.subheader("How well did the voting policy perform?")
     st.write(
-        "The saved policies each suggest an action for a robot. "
-        "The combined policy follows the majority. If all three choices differ, "
-        "it uses the action with the lowest ID."
+        "Q-learning, SARSA, REINFORCE, and PPO each suggest an action. "
+        "The combined policy follows the action with the most votes. "
+        "A tie uses the lowest action id. "
+        "The vote reads the 100,000-step policies in `results/official` and "
+        "scores them on the same held-out episodes as the default runs. "
+        "It does not train, and it does not use the tuned checkpoints."
     )
 
     comparison = ENSEMBLE / "comparison.csv"
@@ -147,20 +156,29 @@ def _show_combined_policy():
         st.info("The saved combined-policy evaluation contains no runs.")
         return
 
+    members = tuple(metadata.get("members") or ())
+    if members != CURRENT_VOTE:
+        detail = metadata.get("combination") or "The saved file is an older vote."
+        st.warning(
+            "This saved score is not the current four-policy vote. "
+            f"{detail} Run the command below from the project folder to replace it."
+        )
+        st.code("python -m analysis.ensemble", language="bash")
+
     mean_return = float(scores["team_return_mean"].mean())
     mean_success = float(scores["success_rate"].mean())
     mean_disagreement = float(scores["disagreement_rate"].mean())
     majority_rate = float(scores["majority_rate"].mean())
     split_rate = float(scores["split_rate"].mean())
 
-    reward, delivery = st.columns(2)
-    reward.metric("Average team reward", f"{mean_return:.2f}", border=True)
-    delivery.metric("Test runs with a delivery", f"{mean_success:.0%}", border=True)
+    with st.container(horizontal=True):
+        st.metric("Average team reward", f"{mean_return:.2f}", border=True)
+        st.metric("Test runs with a delivery", f"{mean_success:.0%}", border=True)
 
     st.caption(
-        f"The saved policies disagreed on {mean_disagreement:.0%} of robot decisions. "
-        f"Two policies agreed against one on {majority_rate:.0%}, "
-        f"and all three chose different actions on {split_rate:.0%}."
+        f"The policies in this vote disagreed on {mean_disagreement:.0%} of robot decisions. "
+        f"At least two agreed, but not every policy, on {majority_rate:.0%}. "
+        f"No two policies chose the same action on {split_rate:.0%}."
     )
 
     with st.expander("See voting results for each seed"):
@@ -171,8 +189,8 @@ def _show_combined_policy():
             "success_rate": "Success rate",
             "blocked_forward_rate": "Blocked forward rate",
             "disagreement_rate": "Disagreement",
-            "majority_rate": "2–1 majority",
-            "split_rate": "Three-way split",
+            "majority_rate": "Partial agreement",
+            "split_rate": "No shared action",
         }
         shown = scores[list(columns)].rename(columns=columns)
         for label in list(columns.values())[2:]:
@@ -190,9 +208,9 @@ def _show_combined_policy():
 with st.container(border=True):
     st.markdown("**Choose which warehouse algorithms to improve next**")
     st.write(
-        "This page explains which algorithms made the shortlist and why. "
-        "It uses saved training and test results from the same 100,000-step "
-        "training budget per run."
+        "This page ranks the default 100,000-step runs and explains the shortlist. "
+        "The hyperparameter search trained all four algorithms on that same budget. "
+        "The warehouse simulation plays each algorithm's best tuned checkpoint."
     )
     st.page_link(
         "app_pages/results.py",
@@ -219,8 +237,8 @@ else:
 
 with st.expander("Which saved runs does this page use?"):
     st.caption(
-        "This page compares Q-learning, SARSA, REINFORCE and PPO in the same "
-        "warehouse. Where a finished retrain is available, its saved results "
-        "replace the corresponding original run. The page reads those results "
-        "when opened. The combined policy uses the same held-out evaluation seeds."
+        "This page compares the default 100,000-step runs in results/official. "
+        "The combined policy votes those four policies on the held-out evaluation seeds. "
+        "The warehouse simulation plays the best tuned checkpoint for each algorithm "
+        "from results/tuning."
     )

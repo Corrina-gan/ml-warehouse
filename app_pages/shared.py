@@ -6,6 +6,7 @@ from environment.config import (
     ENV_ID,
     EVAL_EPISODES,
     EVAL_SEEDS,
+    EXTENDED_ENV_STEPS,
     GAMMA,
     HIDDEN,
     LEARNING_SIGNAL,
@@ -17,6 +18,7 @@ from environment.config import (
     TOTAL_ENV_STEPS,
 )
 from shared import INPUT_DIM
+from shared.task_features import TASK_EXTRA
 
 
 with st.container(border=True):
@@ -46,14 +48,20 @@ if section == "Warehouse and inputs":
         st.markdown("**From warehouse observation to network input**")
         st.write(
             f"The warehouse provides {OBS_SIZE} observation values. "
-            "The shared code adds task information to help each robot identify "
-            "where it needs to go."
+            f"`attach_task` adds {TASK_EXTRA} task numbers, and `network_input` "
+            f"adds a one-hot robot ID. The network sees {INPUT_DIM} values."
         )
         st.markdown(
-            "1. **Requested shelf.** `attach_task` adds the offset to the shelf.\n"
-            "2. **Delivery goal.** After the robot picks up the shelf, "
-            "`attach_task` adds the offset to a goal.\n"
-            f"3. **Robot identity.** `network_input` adds a one-hot robot ID, "
+            "1. **Assigned target.** While the robot is empty, the first two numbers are the offset "
+            "to the shelf assigned to that robot. The closer empty robot keeps the nearest free shelf, "
+            "and the other empty robot is sent to the other request. While it carries a shelf nobody "
+            "requested, those two numbers point at the nearest free storage cell.\n"
+            "2. **Delivery goal.** After the assigned pickup, the next two numbers are the offset "
+            "to the nearest goal. They stay zero before the pickup.\n"
+            "3. **Carried request.** One number is 1 only while the carried shelf is still requested.\n"
+            "4. **Open path.** The last two task numbers are the first step of a shortest path "
+            "around standing shelves and the other robot.\n"
+            f"5. **Robot identity.** `network_input` appends the one-hot ID, "
             f"giving the network {INPUT_DIM} input values."
         )
         st.caption(f"Warehouse environment · {ENV_ID}")
@@ -79,6 +87,11 @@ elif section == "Training":
     steps.metric("Training steps per run", f"{TOTAL_ENV_STEPS:,}", border=True)
     limit.metric("Step limit per episode", MAX_STEPS, border=True)
     discount.metric("Discount factor", GAMMA, border=True)
+    st.caption(
+        f"A comparison run continues to {EXTENDED_ENV_STEPS:,} steps when the delivery mean "
+        f"is still higher at {TOTAL_ENV_STEPS:,} than at the previous check. "
+        f"The comparison score stays the {TOTAL_ENV_STEPS:,}-step score."
+    )
     st.caption(f"Training seeds · {', '.join(map(str, SEEDS))}")
 
     st.dataframe(
@@ -109,7 +122,11 @@ elif section == "Training":
     )
 
     with st.expander("Training rewards and stage bonuses"):
-        st.write("`team_reward` adds the rewards from both robots. A successful delivery earns 1 warehouse reward point.")
+        st.write(
+            "Each robot trains on its own warehouse reward plus its own stage bonus. "
+            "`team_reward` is the sum of the two warehouse rewards, without the bonus. "
+            "A successful delivery earns 1 warehouse reward point for the robot on the goal."
+        )
         st.html("""
 <style>
 .shared-setup-rewards { display: grid; gap: .75rem; }
@@ -132,19 +149,38 @@ elif section == "Training":
 </style>
     <div class="shared-setup-rewards">
         <div class="shared-setup-reward"><span>One cell closer to shelf</span><strong>+0.05</strong></div>
+        <div class="shared-setup-reward shared-setup-penalty"><span>One cell farther from shelf</span><strong>−0.05</strong></div>
         <div class="shared-setup-reward"><span>Requested shelf pickup</span><strong>+0.20</strong></div>
         <div class="shared-setup-reward"><span>One cell closer to goal while carrying</span><strong>+0.05</strong></div>
+        <div class="shared-setup-reward shared-setup-penalty"><span>One cell farther from goal while carrying</span><strong>−0.05</strong></div>
         <div class="shared-setup-reward shared-setup-penalty"><span>Blocked forward move</span><strong>−0.05</strong></div>
+        <div class="shared-setup-reward"><span>One cell closer to free storage</span><strong>+0.05</strong></div>
+        <div class="shared-setup-reward"><span>Stores an unwanted shelf</span><strong>+0.20</strong></div>
+        <div class="shared-setup-reward shared-setup-penalty"><span>Repeated ineffective movement</span><strong>−0.05</strong></div>
+        <div class="shared-setup-reward"><span>Successful delivery</span><strong>+1.00</strong></div>
     </div>
         """)
         st.write(
-            "A missed load toggle has no penalty. Returning to the same distance "
-            "from a shelf does not earn the closer bonus again."
+            "A missed load toggle has no penalty. A turn that stays at the same "
+            "distance pays nothing. Moving farther costs 0.05 per cell only when a "
+            "neighbouring cell would have been closer and was open. A step around a "
+            "shelf, a wall, or the other robot is not charged, and walking back over "
+            "those cells does not pay, so a detour cannot be farmed. The next cell "
+            "that is actually closer still pays 0.05. The pickup bonus stays 0.20, "
+            "and putting an unwanted shelf into storage pays 0.20. A second action "
+            "that stays on the same cell, or a step back onto the cell just left, "
+            "pays −0.05. A pickup, a store, and a delivery are left out of that "
+            "charge. A successful delivery stays the warehouse reward of 1.00, "
+            "paid to the robot on the goal, and the bonus does not add another 1."
         )
 
     with st.expander("Network settings and episode behavior"):
         st.write(f"Hidden layers · {HIDDEN}")
-        st.write(f"Learning signal · `{LEARNING_SIGNAL}`")
+        st.write(
+            f"Learning signal · `{LEARNING_SIGNAL}`. "
+            "Each robot trains on its own warehouse reward plus its own stage bonus. "
+            "The logged team reward and the evaluation score use the warehouse sum only."
+        )
         st.write(
             "A delivery can occur before the episode ends. At the step limit, "
             "`is_true_terminal()` stays false, allowing a value function to "

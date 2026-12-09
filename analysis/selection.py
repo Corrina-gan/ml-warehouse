@@ -1,19 +1,14 @@
-"""Read the saved runs and shortlist which learners are worth refining.
+"""Read the saved baselines and shortlist two learners for tuning.
 
-Part A asks for several learning methods, one comparison, an account of
-what drives the scores, and a shortlist. This module reads saved
-100,000-step logs for Q-learning, SARSA, REINFORCE, and PPO. It does not
-train them. A learner with no log stays in the approach table and stays
-out of the score ranking.
-
-The official score is the mean team return of the greedy policy on
-evaluation seeds 10000000 to 10000009. When that score separates the
-learners, the shortlist follows it. A tie at zero falls back to training
-deliveries, which only show that the behaviour policy reached the reward.
+The shortlist compares Q-learning, SARSA, REINFORCE, and PPO on the
+requirement criteria: effectiveness, reliability, learning speed,
+interpretability, and adaptability to the other warehouses. It reads
+saved logs and does not train. Tuning uses the two keys it returns.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
@@ -25,14 +20,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RESULTS = PROJECT_ROOT / "results"
 
 # Uniform categorical entropy. A learned policy near this value has not
-# separated the five actions, so greedy argmax is a thin preference.
+# separated the actions, so greedy argmax is a thin preference.
 UNIFORM_ENTROPY = math.log(N_ACTIONS)
+SHORTLIST_SIZE = 2
+EARLY_FROM = 20_000
+EARLY_TO = 50_000
 
 ALGORITHMS = (
     {
         "name": "Q-learning",
-        "folder": "official/qlearning",
-        "final": "final_runs/qlearning",
+        "key": "qlearning",
+        "baselines": ("six_action/qlearning", "qlearning", "official/qlearning"),
         "family": "Off-policy temporal difference",
         "stores": "One shared Q-table on a compact state",
         "exploration": "Epsilon-greedy, decaying from 1.0 to 0.05",
@@ -40,8 +38,8 @@ ALGORITHMS = (
     },
     {
         "name": "SARSA",
-        "folder": "official/sarsa",
-        "final": "final_runs/sarsa",
+        "key": "sarsa",
+        "baselines": ("six_action/sarsa", "sarsa", "official/sarsa"),
         "family": "On-policy temporal difference",
         "stores": "One shared Q-table on a compact state",
         "exploration": "Epsilon-greedy, decaying from 1.0 to 0.05",
@@ -49,8 +47,8 @@ ALGORITHMS = (
     },
     {
         "name": "REINFORCE",
-        "folder": "official/reinforce",
-        "final": "final_runs/reinforce",
+        "key": "reinforce",
+        "baselines": ("six_action/reinforce", "official/reinforce"),
         "family": "Episodic policy gradient",
         "stores": "One shared categorical policy, no critic",
         "exploration": "Sampled actions plus an entropy bonus",
@@ -58,8 +56,8 @@ ALGORITHMS = (
     },
     {
         "name": "PPO",
-        "folder": "official/ppo",
-        "final": "final_runs/ppo",
+        "key": "ppo",
+        "baselines": ("six_action/ppo", "ppo", "official/ppo"),
         "family": "Actor-critic",
         "stores": "Shared actor and a value function",
         "exploration": "Sampled actions, clipped update, entropy bonus",
@@ -88,7 +86,7 @@ def build_selection(results=RESULTS):
 
     summary = _summarise(per_seed)
     errors = _errors(per_seed, summary)
-    names, remarks = _shortlist(summary)
+    names, remarks = _shortlist(results)
     return {
         "approaches": _approaches(),
         "per_seed": per_seed,
@@ -113,12 +111,36 @@ def _approaches():
     )
 
 
+def shortlisted_keys(results=RESULTS):
+    """Tune keys for the top two baselines. Raises when a baseline is missing."""
+    table = _requirement_table(results)
+    missing = [row["Algorithm"] for row in table.to_dict(orient="records") if not row["Complete"]]
+    if missing or len(table) < len(ALGORITHMS):
+        found = set(table.loc[table["Complete"], "Algorithm"])
+        absent = [item["name"] for item in ALGORITHMS if item["name"] not in found]
+        raise FileNotFoundError(
+            "Tuning needs a finished baseline for every algorithm before it can shortlist two. "
+            f"Missing: {_join(absent or missing)}."
+        )
+    return table.loc[table["Shortlisted"], "Key"].tolist()
+
+
+def _baseline_root(results, folders):
+    for folder in folders:
+        root = results / folder
+        if all((root / f"seed_{seed}" / "eval_log.csv").is_file() for seed in SEEDS):
+            return root
+    return None
+
+
 def _per_seed(results):
     rows = []
     for item in ALGORITHMS:
+        root = _baseline_root(results, item["baselines"])
+        if root is None:
+            continue
         for seed in SEEDS:
-            final_dir = results / item["final"] / f"seed_{seed}"
-            directory = final_dir if (final_dir / "training_log.csv").is_file() else results / item["folder"] / f"seed_{seed}"
+            directory = root / f"seed_{seed}"
             log_path = directory / "training_log.csv"
             eval_path = directory / "eval_log.csv"
             if not log_path.is_file() or not eval_path.is_file():
@@ -126,7 +148,9 @@ def _per_seed(results):
             log = pd.read_csv(log_path)
             evaluated = pd.read_csv(eval_path)
             reward = log["team_reward_sum"].astype(float)
-            final = evaluated.iloc[-1]
+            steps = evaluated["env_steps"].astype(float)
+            at_budget = evaluated.loc[steps == float(TOTAL_ENV_STEPS)]
+            final = at_budget.iloc[-1] if not at_budget.empty else evaluated.iloc[-1]
             entropy = _tail_mean(log, "entropy")
             rows.append(
                 {
@@ -270,89 +294,134 @@ def _errors(per_seed, summary):
     return pd.DataFrame(rows)
 
 
-def _shortlist(summary):
-    """Pick learners when the official score does not separate them.
-
-    Effectiveness is the greedy team return. When that is tied, a learner
-    stays on the shortlist only if every run seed found a delivery while
-    exploring. Order those by how many deliveries they found, then prefer
-    the learner whose action values can be read. PPO can remain in the
-    comparison without being the first model to refine.
-    """
-    remarks = []
-    if summary.empty:
-        return [], ["Nothing is shortlisted because no run was loaded."]
-
-    best = float(summary["Greedy team return"].max())
-    leaders = summary.loc[summary["Greedy team return"] == best, "Algorithm"].tolist()
-    remarks.append(
-        f"After {TOTAL_ENV_STEPS:,} environment steps, the best greedy team "
-        f"return is {best:.2f} ({_join(leaders)})."
-    )
-    if best == 0.0 and len(leaders) == len(summary):
-        remarks.append(
-            "That score matches across the trained policies, so effectiveness "
-            "on the held-out seeds does not choose a winner."
-        )
-
-    if best > 0.0:
-        ordered = summary.sort_values(
-            ["Greedy team return", "Training deliveries", "Readable action values"],
-            ascending=[False, False, False],
-        )
-        names = ordered["Algorithm"].tolist()
-        delivery_bits = [
-            f"{row['Algorithm']} {int(row['Training deliveries'])}"
-            for row in summary.to_dict(orient="records")
+def _shortlist(results):
+    """Top two baselines under the requirement criteria."""
+    table = _requirement_table(results)
+    if table.empty or not bool(table["Complete"].all()):
+        found = set(table.loc[table["Complete"], "Algorithm"]) if not table.empty else set()
+        absent = [item["name"] for item in ALGORITHMS if item["name"] not in found]
+        return [], [
+            "The shortlist needs a finished baseline for every algorithm. "
+            f"Missing: {_join(absent)}."
         ]
-        remarks.append(
-            "Training deliveries, counted from the warehouse reward while "
-            f"the behaviour policy was exploring, are {_join(delivery_bits)}."
+    names = table.loc[table["Shortlisted"], "Algorithm"].tolist()
+    scored = [
+        (
+            f"{row['Algorithm']} return {row['Team return']:.2f}, "
+            f"seed spread {row['Seed return spread']:.2f}, "
+            f"success {row['Success rate']:.0%}, "
+            f"deliveries {row['Deliveries']:.2f}, "
+            f"early return {row['Early return']:.2f}, "
+            f"other warehouses {row['Transfer deliveries']:.2f}"
         )
-        remarks.append(f"The shortlist follows that greedy return: {_join(names)}.")
-        return names, remarks
-
-    covered = summary.loc[
-        summary["Seeds with a training delivery"] == summary["Run seeds"]
-    ].copy()
-    covered = covered.sort_values(
-        ["Training deliveries", "Readable action values"],
-        ascending=[False, False],
-    )
-    names = covered["Algorithm"].tolist()
-
-    delivery_bits = [
-        f"{row['Algorithm']} {int(row['Training deliveries'])}"
-        for row in summary.to_dict(orient="records")
+        for row in table.to_dict(orient="records")
     ]
-    remarks.append(
-        "Training deliveries, counted only while the behaviour policy was "
-        f"exploring, are {_join(delivery_bits)}."
-    )
-    missed = summary.loc[
-        summary["Seeds with a training delivery"] < summary["Run seeds"], "Algorithm"
-    ].tolist()
-    if names:
-        remarks.append(
-            f"The shortlist is {_join(names)}. Each of those learners found a "
-            "delivery on every run seed. The order follows the training "
-            "delivery count. A readable Q-table is preferred when those counts match."
-        )
-    else:
-        remarks.append(
-            "No learner found a delivery on every run seed, so the shortlist is empty."
-        )
-    if missed:
-        remarks.append(
-            f"{_join(missed)} stays in the comparison and is not first for "
-            "refinement: at least one run seed finished without a team reward."
-        )
-    remarks.append(
-        "None of the shortlisted greedy policies delivered on the held-out "
-        "seeds, so the shortlist is about who found the reward while exploring, "
-        "not about who already generalises."
-    )
+    remarks = [
+        (
+            f"The shortlist is the top {SHORTLIST_SIZE}: {_join(names)}. "
+            "Each algorithm is ranked on team return, success rate, and deliveries, "
+            "on the spread of those returns across seeds, on the greedy return "
+            f"from {EARLY_FROM:,} to {EARLY_TO:,} steps, on whether it stores a "
+            "Q-table, and on mean deliveries when the saved policy is played on "
+            "another warehouse layout. The lowest rank sum is first."
+        ),
+        f"Saved scores: {_join(scored)}.",
+    ]
     return names, remarks
+
+
+def _requirement_table(results):
+    transfer = _transfer_means(results)
+    rows = []
+    for item in ALGORITHMS:
+        root = _baseline_root(results, item["baselines"])
+        metrics = []
+        if root is not None:
+            metrics = [_seed_score(root / f"seed_{seed}") for seed in SEEDS]
+        complete = len(metrics) == len(SEEDS)
+        returns = [row["team_return"] for row in metrics]
+        rows.append(
+            {
+                "Algorithm": item["name"],
+                "Key": item["key"],
+                "Complete": complete,
+                "Team return": float(pd.Series(returns).mean()) if complete else math.nan,
+                "Seed return spread": float(pd.Series(returns).std(ddof=1)) if complete and len(returns) > 1 else math.nan,
+                "Success rate": float(pd.Series([row["success"] for row in metrics]).mean()) if complete else math.nan,
+                "Deliveries": float(pd.Series([row["deliveries"] for row in metrics]).mean()) if complete else math.nan,
+                "Early return": float(pd.Series([row["early_return"] for row in metrics]).mean()) if complete else math.nan,
+                "Elapsed seconds": _mean_present(row["elapsed"] for row in metrics) if complete else math.nan,
+                "Readable": 1.0 if item["readable"] else 0.0,
+                "Transfer deliveries": float(transfer.get(item["name"], math.nan)),
+            }
+        )
+    table = pd.DataFrame(rows)
+    if table.empty or not bool(table["Complete"].all()):
+        table["Rank sum"] = math.nan
+        table["Shortlisted"] = False
+        return table
+    ranks = pd.DataFrame(index=table.index)
+    for column, higher in (
+        ("Team return", True),
+        ("Success rate", True),
+        ("Deliveries", True),
+        ("Early return", True),
+        ("Readable", True),
+        ("Transfer deliveries", True),
+        ("Seed return spread", False),
+        ("Elapsed seconds", False),
+    ):
+        if not table[column].notna().all():
+            continue
+        ranks[column] = table[column].rank(ascending=not higher, method="min")
+    table["Rank sum"] = ranks.sum(axis=1)
+    ordered = table.sort_values(
+        ["Rank sum", "Team return", "Transfer deliveries", "Readable"],
+        ascending=[True, False, False, False],
+    )
+    chosen = set(ordered["Key"].head(SHORTLIST_SIZE))
+    table["Shortlisted"] = table["Key"].isin(chosen)
+    table["_order"] = table["Key"].map({key: index for index, key in enumerate(ordered["Key"])})
+    return table.sort_values("_order").drop(columns="_order").reset_index(drop=True)
+
+
+def _seed_score(directory):
+    evaluated = pd.read_csv(directory / "eval_log.csv")
+    steps = evaluated["env_steps"].astype(float)
+    at_budget = evaluated.loc[steps == float(TOTAL_ENV_STEPS)]
+    final = at_budget.iloc[-1] if not at_budget.empty else evaluated.iloc[-1]
+    window = evaluated.loc[(steps >= EARLY_FROM) & (steps <= EARLY_TO), "team_return_mean"].astype(float)
+    protocol_path = directory / "protocol.json"
+    elapsed = None
+    if protocol_path.is_file():
+        elapsed = json.loads(protocol_path.read_text(encoding="utf-8")).get("elapsed_seconds")
+    return {
+        "team_return": float(final["team_return_mean"]),
+        "success": float(final["success_rate"]),
+        "deliveries": float(final["deliveries_mean"]),
+        "early_return": float(window.mean()) if not window.empty else math.nan,
+        "elapsed": None if elapsed is None else float(elapsed),
+    }
+
+
+def _transfer_means(results):
+    path = results / "reliability" / "conditions" / "summary.json"
+    if not path.is_file():
+        return {}
+    report = json.loads(path.read_text(encoding="utf-8"))
+    buckets = {}
+    for row in report.get("transfer") or []:
+        if not row.get("scored") or row.get("deliveries_mean") is None:
+            continue
+        buckets.setdefault(row["algorithm"], []).append(float(row["deliveries_mean"]))
+    return {name: sum(values) / len(values) for name, values in buckets.items() if values}
+
+
+def _mean_present(values):
+    present = [float(value) for value in values if value is not None and not math.isnan(float(value))]
+    if not present:
+        return math.nan
+    return sum(present) / len(present)
 
 
 def _join(names):

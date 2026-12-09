@@ -1,0 +1,43 @@
+{
+  "algorithm": "PPO",
+  "run_seed": 2,
+  "first_episode_seed": 200000,
+  "learning_signal": "each robot's warehouse reward plus its own stage bonus: +0.05 per cell closer to the shelf assigned to that robot, +0.20 for picking that shelf up, +0.05 per cell closer to a goal while carrying it, and -0.05 when a forward or a backward is blocked. A missed load toggle is not charged. Each cell farther from the current target pays -0.05 when a closer cell was open. A step around a blocked cell is not charged, and those cells are not paid back. A turn that stays at the same distance pays 0. A second action that stays on the same cell, a step back onto the cell just left, or a six-step pace inside two cells, pays -0.05. A delivery is the warehouse reward of 1, and the bonus does not add that 1 again. The logged team reward and the evaluation score are the warehouse sum only.",
+  "observation": "71 warehouse values plus the offset to the shelf assigned to that robot. A shelf another robot is carrying is excluded. The closer empty robot keeps its nearest shelf, and the other empty robot is sent to the other request. After that shelf is picked up, the offset switches to the nearest goal. The goal offset is zero before the pickup. The last two numbers are the first step of an open path to that target, around shelves and the other robot. PPO multiplies the four offset numbers by 38 before the network, so one cell of error has size 2. Column and row are multiplied by 0.1. The requested-shelf bit on the robot's own cell is multiplied by 10, because those offsets are zero when the robot is standing on the shelf it should pick up. The carrying flag stays 0 or 1.",
+  "parameter_sharing": true,
+  "actor": "categorical policy over 6 actions, shared by both robots. The FORWARD logit starts at 2 and is lowered to 0 across the step budget. The entropy coefficient falls linearly from 0.02 to 0.001 across the step budget. Greedy evaluation is argmax of the masked logits. A tie keeps the lowest action id. Forward and backward are removed from the distribution when they would hit the map edge, the other robot, or a standing shelf that is not the assigned pickup. Toggle is removed unless the robot is on its requested shelf or is putting a carried shelf down on a storage cell.",
+  "critic": "separate value network, same hidden widths as the actor, updated by the shared Adam step. Its target is that robot's learning reward, including the stage bonus. The actor and the critic both see the scaled destination offsets. The recorded team return does not include the stage bonus.",
+  "bootstrap": "is_true_terminal stays false at the 500-step limit, so the value target bootstraps from the observation returned by step(). done stops the advantage from crossing into the next episode.",
+  "settings": {
+    "gamma": 0.99,
+    "hidden": [
+      128,
+      128
+    ],
+    "rollout_steps": 500,
+    "gae_lambda": 0.95,
+    "clip_eps": 0.2,
+    "epochs": 4,
+    "minibatch_size": 250,
+    "learning_rate": 0.0003,
+    "adam_eps": 1e-05,
+    "entropy_coef_start": 0.02,
+    "entropy_coef_end": 0.001,
+    "forward_bias": 2.0,
+    "destination_scale": 38.0,
+    "coordinate_scale": 0.1,
+    "requested_scale": 10.0,
+    "mask_blocked_forward": true,
+    "mask_useless_toggle": true,
+    "value_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "total_env_steps": 100000,
+    "eval_every_steps": 0
+  },
+  "eval_episodes": 5,
+  "final_team_return_mean": 10.8,
+  "trained_env_steps": 100000,
+  "extended": false,
+  "extended_team_return_mean": null,
+  "elapsed_seconds": 538.326
+}

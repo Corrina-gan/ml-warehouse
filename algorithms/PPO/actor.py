@@ -1,6 +1,6 @@
 """Actor for PPO. The actor is the policy.
 
-It reads one robot's prepared observation and returns logits for the five
+It reads one robot's prepared observation and returns logits for the six
 warehouse actions. The same weights serve both robots. The agent-ID one-hot
 is already in the input, so the shared policy can still tell the robots apart.
 
@@ -10,7 +10,7 @@ The critic is a different network. Choosing an action does not call it.
 import numpy as np
 from torch import nn
 
-from environment.config import HIDDEN, N_ACTIONS
+from environment.config import FORWARD, HIDDEN, N_ACTIONS
 from shared.observation import INPUT_DIM
 
 
@@ -30,7 +30,7 @@ def _hidden_widths(hidden):
 class Actor(nn.Module):
     """Hidden layers of shape HIDDEN, then a categorical policy head."""
 
-    def __init__(self, hidden=HIDDEN):
+    def __init__(self, hidden=HIDDEN, forward_bias=0.0):
         super().__init__()
         blocks = []
         in_features = INPUT_DIM
@@ -40,8 +40,11 @@ class Actor(nn.Module):
             in_features = width
         self.trunk = nn.Sequential(*blocks)
         # Small policy weights keep the initial logits near zero, so each of the
-        # five actions starts with probability about 1/5.
+        # six actions starts with probability about 1/6. A positive forward_bias
+        # is a search prior on the FORWARD logit. The baseline leaves it at 0.
         self.policy = _orthogonal(nn.Linear(in_features, N_ACTIONS), gain=0.01)
+        if float(forward_bias) != 0.0:
+            nn.init.constant_(self.policy.bias[FORWARD : FORWARD + 1], float(forward_bias))
 
     def forward(self, features):
         """features: (batch, INPUT_DIM) -> action logits (batch, N_ACTIONS)."""

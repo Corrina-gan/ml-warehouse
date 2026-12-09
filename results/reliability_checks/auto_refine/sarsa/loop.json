@@ -1,0 +1,54 @@
+{
+  "algorithm": "SARSA",
+  "key": "sarsa",
+  "max_rounds": 3,
+  "rounds_trained": 2,
+  "steps_per_round": 5000,
+  "source": "tuned settings",
+  "run_seed": 1,
+  "validation_seeds": [
+    2000000,
+    2000001,
+    2000002
+  ],
+  "stop": "no improvement over the best validation mean",
+  "best_round": 0,
+  "best_checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\sarsa\\best\\sarsa.npz",
+  "rounds": [
+    {
+      "trial": 4,
+      "tuned": {
+        "alpha": 0.1,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.0,
+        "epsilon_schedule": "glie"
+      },
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\sarsa\\round_00\\seed_1\\sarsa.npz",
+      "team_return_mean": 0.3333333333333333,
+      "deliveries_mean": 0.3333333333333333,
+      "success_rate": 0.3333333333333333,
+      "blocked_forward_rate": 0.0,
+      "round": 0,
+      "problems": []
+    },
+    {
+      "trial": 0,
+      "tuned": {
+        "alpha": 0.1,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.05,
+        "epsilon_schedule": "decaying"
+      },
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\sarsa\\round_01\\seed_1\\sarsa.npz",
+      "team_return_mean": 0.3333333333333333,
+      "deliveries_mean": 0.3333333333333333,
+      "success_rate": 0.3333333333333333,
+      "blocked_forward_rate": 0.0,
+      "round": 1,
+      "problems": []
+    }
+  ],
+  "remark": "SARSA trained 2 rounds of 5000 steps, with a cap of 3. The best validation mean is 0.33 from round 0 (trial 4). The loop stopped because: no improvement over the best validation mean."
+}

@@ -235,6 +235,11 @@ def analyse_actions(env):
             "the target inside the grid. The collision resolver can cancel the "
             "move and leave the robot where it is."
         ),
+        "BACKWARD": (
+            "Request one step opposite the facing direction. Facing does not "
+            "change. Agent.req_location clamps the target inside the grid. The "
+            "collision resolver can cancel the move and leave the robot where it is."
+        ),
         "LEFT": (
             "Turn one quarter to the left along "
             "UP -> LEFT -> DOWN -> RIGHT. The cell does not change."
@@ -447,6 +452,10 @@ _BLOCK_KEYS = (
     "forward_blocked_collision",
     "forward_blocked_shelf",
     "forward_shelf_rule_but_moved",
+    "backward_moved",
+    "backward_boundary",
+    "backward_blocked_collision",
+    "backward_blocked_shelf",
     "toggle_pickup",
     "toggle_drop",
     "toggle_empty",
@@ -1152,18 +1161,19 @@ def _count_actions(blocked, actions, before, after, targets, shelf_block):
                 blocked["right_moved"] += 1
             if current["direction"] != _turned(previous["direction"], 1):
                 blocked["right_wrong_direction"] += 1
-        elif action == Action.FORWARD.value:
+        elif action in (Action.FORWARD.value, Action.BACKWARD.value):
+            prefix = "forward" if action == Action.FORWARD.value else "backward"
             target = targets[index]
             if moved:
-                blocked["forward_moved"] += 1
-                if shelf_block[index]:
+                blocked[f"{prefix}_moved"] += 1
+                if prefix == "forward" and shelf_block[index]:
                     blocked["forward_shelf_rule_but_moved"] += 1
             elif target == (previous["x"], previous["y"]):
-                blocked["forward_boundary"] += 1
+                blocked[f"{prefix}_boundary"] += 1
             elif shelf_block[index]:
-                blocked["forward_blocked_shelf"] += 1
+                blocked[f"{prefix}_blocked_shelf"] += 1
             else:
-                blocked["forward_blocked_collision"] += 1
+                blocked[f"{prefix}_blocked_collision"] += 1
         elif action == Action.TOGGLE_LOAD.value:
             _count_toggle(blocked, previous, current)
         else:

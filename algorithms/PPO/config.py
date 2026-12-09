@@ -33,15 +33,13 @@ class PPOSettings:
     minibatch_size: int = 250
     learning_rate: float = 3e-4
     adam_eps: float = 1e-5
-    # High at the start, then lower. A flat 0.02 collapsed the distribution
-    # while a missed toggle was still penalised, and that penalty removed
-    # load from every state. After that penalty was removed, a schedule that
-    # ended at 0.01 left the entropy near 1.3: the greedy action was whichever
-    # logit was slightly ahead, usually a turn or a wait, in every state.
-    # The run starts at 0.02 and falls to 0.001 so the policy can commit to
-    # the action that matches the observation.
+    # The baseline falls from the first step. An experiment can hold the
+    # start value until validation deliveries improve, then fall to the end.
     entropy_coef_start: float = 0.02
     entropy_coef_end: float = 0.001
+    # 0 is the baseline. Experiment runs set 2, then lower it to 0 across
+    # the step budget. The optimizer is not allowed to keep that prior.
+    forward_bias: float = 0.0
     # The four destination offsets are stored as cell-difference / DIAMETER,
     # so one cell is about 0.05, while column and row in the same vector are
     # in grid units. Multiplying those four numbers by 2 * DIAMETER makes one
@@ -52,11 +50,15 @@ class PPOSettings:
     destination_scale: float = 2.0 * DIAMETER
     coordinate_scale: float = 0.1
     requested_scale: float = 10.0
-    # Drop forward from the distribution when the warehouse would cancel it:
-    # the map edge, the other robot's current cell, or a standing shelf
-    # while this robot is carrying one. A checkpoint trained without the
-    # field plays every action, including a forward into a wall.
+    # Drop forward and backward from the distribution when the warehouse
+    # would cancel them: the map edge, the other robot's current cell, or a
+    # standing shelf that is not the assigned pickup. A checkpoint trained
+    # without the field plays every action, including a move into a wall.
     mask_blocked_forward: bool = True
+    # Drop toggle unless this robot is on its requested shelf, or is carrying
+    # and standing on a storage cell. A checkpoint trained without the field
+    # still allows every toggle.
+    mask_useless_toggle: bool = True
     # Multiplies the mean squared error. The critic term in the loss is 0.5 * MSE.
     value_coef: float = 0.5
     max_grad_norm: float = 0.5

@@ -1,0 +1,3 @@
+rware @ git+https://github.com/semitable/robotic-warehouse.git@96fbc64e3eae5fee915e0d390f864fa06ddccd47
+streamlit==1.60.0
+torch==2.15.0

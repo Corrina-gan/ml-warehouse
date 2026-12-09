@@ -1,0 +1,7 @@
+action_id,name,effect
+0,NOOP,Stay in the current cell. Direction and load stay as they are.
+1,FORWARD,Request one step in the facing direction. Agent.req_location clamps the target inside the grid. The collision resolver can cancel the move and leave the robot where it is.
+2,BACKWARD,Request one step opposite the facing direction. Facing does not change. Agent.req_location clamps the target inside the grid. The collision resolver can cancel the move and leave the robot where it is.
+3,LEFT,Turn one quarter to the left along UP -> LEFT -> DOWN -> RIGHT. The cell does not change.
+4,RIGHT,Turn one quarter to the right along UP -> RIGHT -> DOWN -> LEFT. The cell does not change.
+5,TOGGLE_LOAD,Pick up the shelf in this cell when the robot is empty. Drop a carried shelf when the cell is not a highway. A carried shelf stays loaded when the cell is a highway.

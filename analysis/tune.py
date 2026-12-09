@@ -1,27 +1,34 @@
 """Search each algorithm on three training seeds, then score the winner.
 
 
-The official 100,000-step runs stay where they are. This module does not
-replace them. For each algorithm it:
+The default 100,000-step runs in results/official stay where they are.
+This module does not replace them. For each algorithm it:
 
 
-1. Uses that algorithm's own 10 configurations. Trial 0 is the default.
-2. Trains every configuration on run seeds 0, 1, and 2.
+1. Uses that algorithm's own 6 configurations. Trial 0 is the saved default.
+2. Trains every configuration for 100,000 environment steps on run seeds 0, 1, and 2.
+   Trial 0 is not trained again when the saved default matches these settings.
 3. Records the mean and sample standard deviation of the validation scores.
-4. Selects the highest mean. A tie prefers the smaller spread, then the
-   earlier trial.
-5. Scores the three saved policies on five held-out episode seeds.
-   Those seeds are not the validation seeds, and they are not used to choose
-   the configuration. Run seeds stay inside SEEDS, so this step does not
-   train on seeds 3, 4, or 5.
+   Every trial uses the same five episodes:
+   VALIDATION_SEEDS = (2000000, 2000001, 2000002, 2000003, 2000004).
+4. Selects the highest mean team return. A tie prefers the higher success
+   rate, then the smaller spread, then the lower blocked-forward rate,
+   then the earlier trial.
+5. Scores the winning checkpoints again on the same held-out evaluation
+   seeds as the default runs. That score does not train again, and it is
+   not used to choose the configuration.
 
+
+Pass ``all`` to tune Q-learning, SARSA, REINFORCE, and PPO. Each one gets
+the same 6 trials. After every winner has a held-out score, the highest
+mean team return is the tuned result. The default runs stay in
+results/official.
 
 Run from the project root:
 
 
-    python -m analysis.tune
-    python -m analysis.tune --algorithm sarsa --stage search
-    python -m analysis.tune --algorithm ppo --stage final
+    python -m analysis.tune --algorithm all --stage search
+    python -m analysis.tune --algorithm all --stage final
 """
 
 
@@ -31,6 +38,8 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
+import shutil
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
@@ -48,21 +57,35 @@ from algorithms.REINFORCE.train import train_seed as train_reinforce
 from algorithms.SARSA.config import SARSASettings
 from algorithms.SARSA.sarsa import SARSAAgent
 from algorithms.SARSA.train import train_seed as train_sarsa
-from environment.config import EVAL_EPISODES, EVAL_EVERY_STEPS, EVAL_SEEDS, SEEDS, TOTAL_ENV_STEPS
+from environment.config import (
+    EVAL_EPISODES,
+    EVAL_SEEDS,
+    SEEDS,
+    TOTAL_ENV_STEPS,
+    TUNE_ENV_STEPS,
+)
+from analysis.selection import shortlisted_keys
 from environment.environment import check_contract
 from shared.evaluation import evaluate
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = PROJECT_ROOT / "results" / "tuning"
-FINAL_RUNS = PROJECT_ROOT / "results" / "final_runs"
 
 
-# Away from training episode seeds and from EVAL_SEEDS.
-VALIDATION_SEED_START = 2_000_000
-VALIDATION_SEEDS = tuple(range(VALIDATION_SEED_START, VALIDATION_SEED_START + 10))
-# Five official episode seeds. Selection uses VALIDATION_SEEDS, not these.
-FINAL_EVAL_SEEDS = EVAL_SEEDS[:5]
+# Every search trial scores these five episodes, in this order. The list is
+# not a prefix of a longer range, and a trial cannot substitute another count.
+# These seeds stay away from the training episode seeds and from EVAL_SEEDS.
+VALIDATION_SEEDS = (
+    2_000_000,
+    2_000_001,
+    2_000_002,
+    2_000_003,
+    2_000_004,
+)
+# The same held-out episodes as the default runs. Selection uses
+# VALIDATION_SEEDS, not these, and this score does not train again.
+FINAL_EVAL_SEEDS = EVAL_SEEDS
 
 
 
@@ -81,8 +104,14 @@ def _load_sarsa(path):
     return agent
 
 
-# Trial 0 is the current default, so a tie can keep it. Each later trial
-# changes one setting. Ten trials, and the same keys on every row.
+# The four algorithms compared after tuning, in results-page order.
+ALL_KEYS = ("qlearning", "sarsa", "reinforce", "ppo")
+
+
+# Trial 0 is the saved default, so a tie can keep it. Each later trial changes
+# one setting. Six trials, and the same keys on every row of that algorithm.
+# GLIE is the harmonic schedule in scheduled_epsilon, epsilon_start / (episode + 1).
+# A floor of 0 on the decaying schedule would not be that rule.
 SEARCH = {
     "sarsa": {
         "name": "SARSA",
@@ -90,17 +119,14 @@ SEARCH = {
         "train": train_sarsa,
         "checkpoint": "sarsa.npz",
         "load": _load_sarsa,
+        "official": "sarsa",
         "trials": [
             {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
             {"alpha": 0.05, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
             {"alpha": 0.2, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
-            {"alpha": 0.3, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
             {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.01, "epsilon_schedule": "decaying"},
-            {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.1, "epsilon_schedule": "decaying"},
-            {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "glie"},
-            {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 0.2, "epsilon_min": 0.05, "epsilon_schedule": "constant"},
+            {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.0, "epsilon_schedule": "glie"},
             {"alpha": 0.1, "gamma": 0.95, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
-            {"alpha": 0.1, "gamma": 0.995, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
         ],
     },
     "qlearning": {
@@ -109,17 +135,14 @@ SEARCH = {
         "train": train_q_learning,
         "checkpoint": "qlearning.npz",
         "load": _load_qlearning,
+        "official": "qlearning",
         "trials": [
             {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
             {"alpha": 0.05, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
             {"alpha": 0.2, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
-            {"alpha": 0.3, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
             {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.01, "epsilon_schedule": "decaying"},
-            {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.1, "epsilon_schedule": "decaying"},
-            {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "glie"},
-            {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 0.2, "epsilon_min": 0.05, "epsilon_schedule": "constant"},
+            {"alpha": 0.1, "gamma": 0.99, "epsilon_start": 1.0, "epsilon_min": 0.0, "epsilon_schedule": "glie"},
             {"alpha": 0.1, "gamma": 0.95, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
-            {"alpha": 0.1, "gamma": 0.995, "epsilon_start": 1.0, "epsilon_min": 0.05, "epsilon_schedule": "decaying"},
         ],
     },
     "reinforce": {
@@ -128,17 +151,14 @@ SEARCH = {
         "train": train_reinforce,
         "checkpoint": "reinforce.pt",
         "load": load_reinforce,
+        "official": "reinforce",
         "trials": [
-            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3},
-            {"learning_rate": 1e-3, "gamma": 0.99, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3},
-            {"learning_rate": 4e-3, "gamma": 0.99, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3},
-            {"learning_rate": 2e-3, "gamma": 0.95, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3},
-            {"learning_rate": 2e-3, "gamma": 0.995, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3},
-            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_end": 0.0005, "hidden": [128, 128], "baseline_rate": 3e-3},
-            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_end": 0.005, "hidden": [128, 128], "baseline_rate": 3e-3},
-            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_end": 0.001, "hidden": [64, 64], "baseline_rate": 3e-3},
-            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_end": 0.001, "hidden": [256, 256], "baseline_rate": 3e-3},
-            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 0.0},
+            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_start": 0.03, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3, "forward_bias": 2.0},
+            {"learning_rate": 1e-3, "gamma": 0.99, "entropy_coef_start": 0.03, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3, "forward_bias": 2.0},
+            {"learning_rate": 4e-3, "gamma": 0.99, "entropy_coef_start": 0.03, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3, "forward_bias": 2.0},
+            {"learning_rate": 2e-3, "gamma": 0.95, "entropy_coef_start": 0.03, "entropy_coef_end": 0.001, "hidden": [128, 128], "baseline_rate": 3e-3, "forward_bias": 2.0},
+            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_start": 0.03, "entropy_coef_end": 0.005, "hidden": [128, 128], "baseline_rate": 3e-3, "forward_bias": 2.0},
+            {"learning_rate": 2e-3, "gamma": 0.99, "entropy_coef_start": 0.03, "entropy_coef_end": 0.001, "hidden": [64, 64], "baseline_rate": 3e-3, "forward_bias": 2.0},
         ],
     },
     "ppo": {
@@ -147,17 +167,14 @@ SEARCH = {
         "train": train_ppo,
         "checkpoint": "ppo.pt",
         "load": load_ppo,
+        "official": "ppo",
         "trials": [
-            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_end": 0.001},
-            {"learning_rate": 1e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_end": 0.001},
-            {"learning_rate": 1e-3, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_end": 0.001},
-            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 250, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_end": 0.001},
-            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 500, "epochs": 4, "clip_eps": 0.2, "entropy_coef_end": 0.001},
-            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 125, "epochs": 4, "clip_eps": 0.2, "entropy_coef_end": 0.001},
-            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 8, "clip_eps": 0.2, "entropy_coef_end": 0.001},
-            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.1, "entropy_coef_end": 0.001},
-            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_end": 0.005},
-            {"learning_rate": 3e-4, "gamma": 0.95, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_end": 0.001},
+            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_start": 0.02, "entropy_coef_end": 0.001, "forward_bias": 0.0},
+            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_start": 0.02, "entropy_coef_end": 0.001, "forward_bias": 2.0},
+            {"learning_rate": 1e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_start": 0.02, "entropy_coef_end": 0.001, "forward_bias": 2.0},
+            {"learning_rate": 1e-3, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 4, "clip_eps": 0.2, "entropy_coef_start": 0.02, "entropy_coef_end": 0.001, "forward_bias": 2.0},
+            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 125, "epochs": 4, "clip_eps": 0.2, "entropy_coef_start": 0.02, "entropy_coef_end": 0.001, "forward_bias": 2.0},
+            {"learning_rate": 3e-4, "gamma": 0.99, "rollout_steps": 500, "minibatch_size": 250, "epochs": 8, "clip_eps": 0.2, "entropy_coef_start": 0.02, "entropy_coef_end": 0.005, "forward_bias": 2.0},
         ],
     },
 }
@@ -190,7 +207,7 @@ def run_search(algorithm, steps, run_seed, eval_episodes, output_dir, max_trials
     planned = trials_for(algorithm)
     if max_trials is not None:
         planned = planned[: max(0, int(max_trials))]
-    validation = VALIDATION_SEEDS[:eval_episodes]
+    validation = tuple(VALIDATION_SEEDS)
     finished = []
     for index, tuned in enumerate(planned):
         record = _one_trial(spec, index, tuned, steps, validation, root)
@@ -215,7 +232,11 @@ def run_search(algorithm, steps, run_seed, eval_episodes, output_dir, max_trials
 
 
 def run_final(algorithm, steps, output_dir, eval_episodes=len(FINAL_EVAL_SEEDS)):
-    """Score the selected policies on five episode seeds the search did not use."""
+    """Score the selected checkpoints on the default evaluation seeds.
+
+    This reads the policies saved by the search. It does not train, and it
+    does not write into results/official.
+    """
     del steps
     if algorithm not in SEARCH:
         raise ValueError(f"unknown algorithm {algorithm!r}")
@@ -274,110 +295,27 @@ def run_final(algorithm, steps, output_dir, eval_episodes=len(FINAL_EVAL_SEEDS))
 
 
 def run_retrain(algorithm, search_dir, steps=TOTAL_ENV_STEPS, eval_episodes=EVAL_EPISODES):
-    """Retrain the selected configuration on seeds 0, 1, and 2.
+    """Score the search checkpoints. A second 100,000-step training is not started.
 
-
-    The policies are written to results/final_runs. This does not replace
-    results/official. The score uses the official evaluation episode seeds,
-    which the search did not use to choose the configuration.
+    The tuned policies remain in the search folder. results/official is left
+    unchanged.
     """
+    del steps
     if algorithm not in SEARCH:
         raise ValueError(f"unknown algorithm {algorithm!r}")
-    if steps < 1:
-        raise ValueError("final training needs at least one environment step")
     spec = SEARCH[algorithm]
-    best_path = Path(search_dir) / algorithm / "best.json"
-    if not best_path.is_file():
-        raise FileNotFoundError(f"{best_path} is missing. Select a configuration before retraining.")
-    selected = json.loads(best_path.read_text(encoding="utf-8"))
-    tuned = _settings_ready(selected["tuned"])
-    out = FINAL_RUNS / algorithm
-    out.mkdir(parents=True, exist_ok=True)
-    eval_every = EVAL_EVERY_STEPS if steps % EVAL_EVERY_STEPS == 0 else 0
-    settings = replace(
-        spec["settings"](),
-        total_env_steps=int(steps),
-        eval_every_steps=eval_every,
-        **tuned,
-    )
-    scores = []
-    for run_seed in SEEDS:
-        if _retrain_done(out / f"seed_{run_seed}", spec["checkpoint"], steps, tuned):
-            print(f"{spec['name']} retrain seed {run_seed} already finished", flush=True)
-            score = _score_saved(spec, out / f"seed_{run_seed}" / spec["checkpoint"], eval_episodes)
-        else:
-            print(f"{spec['name']} retrain seed {run_seed}, {steps} steps", flush=True)
-            score = spec["train"](run_seed, settings, eval_episodes, out, eval_seeds=None, debug=False)
-        if score is None:
-            raise RuntimeError(f"{spec['name']} seed {run_seed} did not return a score")
-        scores.append({"seed": int(run_seed), **_public_score(score)})
-    mean_return, spread = _mean_std([item["team_return_mean"] for item in scores])
-    report = {
-        "algorithm": spec["name"],
-        "stage": "retrained",
-        "steps": int(steps),
-        "trial": int(selected["trial"]),
-        "tuned": selected["tuned"],
-        "training_seeds": list(SEEDS),
-        "evaluation_seeds": list(scores[0]["seeds"]) if scores else list(EVAL_SEEDS[:eval_episodes]),
-        "per_seed": scores,
-        "team_return_mean": mean_return,
-        "team_return_std": spread,
-        "source": str(best_path),
-    }
-    (out / "retrain.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    _write_comparison(out / "comparison.csv", scores)
     print(
-        f"{spec['name']} retrained team return {mean_return:.2f} ± {spread:.2f} "
-        f"in {out}",
+        f"{spec['name']} keeps the checkpoints from the {TUNE_ENV_STEPS}-step search. "
+        "They are scored on the default evaluation seeds, and results/official is left unchanged.",
         flush=True,
     )
-    return report
-
-
-
-
-def _settings_ready(tuned):
-    ready = _json_ready(tuned)
-    if "hidden" in ready:
-        ready["hidden"] = tuple(int(width) for width in ready["hidden"])
-    return ready
-
-
-
-
-def _retrain_done(directory, checkpoint, steps, tuned):
-    protocol_path = directory / "protocol.json"
-    if not protocol_path.is_file() or not (directory / checkpoint).is_file():
-        return False
-    protocol = json.loads(protocol_path.read_text(encoding="utf-8"))
-    saved = protocol.get("settings") or {}
-    if int(saved.get("total_env_steps", -1)) != int(steps):
-        return False
-    for key, value in tuned.items():
-        current = saved.get(key)
-        if isinstance(value, tuple):
-            if tuple(current or []) != value:
-                return False
-        elif isinstance(value, float):
-            if current is None or abs(float(current) - value) > 1e-12:
-                return False
-        elif current != value:
-            return False
-    return True
-
-
-
-
-def _score_saved(spec, path, episodes):
-    agent = spec["load"](path)
-    return evaluate(agent.act_greedy, episodes=episodes, seeds=EVAL_SEEDS[:episodes])
+    return run_final(algorithm, TUNE_ENV_STEPS, search_dir, eval_episodes)
 
 
 
 
 def load_tuning(output_dir=DEFAULT_OUTPUT):
-    """Read whatever the search and the final training have saved."""
+    """Read the search trials and the held-out score of the winning checkpoints."""
     root = Path(output_dir)
     algorithms = []
     for key, spec in SEARCH.items():
@@ -403,15 +341,113 @@ def _check_search(algorithm, steps, run_seed, eval_episodes):
         raise ValueError("a trial needs at least one environment step")
     if int(run_seed) not in SEEDS:
         raise ValueError(f"search seed must be one of {SEEDS}, got {run_seed}")
-    if eval_episodes < 1:
-        raise ValueError("validation needs at least one episode")
-    if eval_episodes > len(VALIDATION_SEEDS):
-        raise ValueError(f"validation has {len(VALIDATION_SEEDS)} seeds")
+    if int(eval_episodes) != len(VALIDATION_SEEDS):
+        raise ValueError(
+            f"validation uses exactly {len(VALIDATION_SEEDS)} episodes: {list(VALIDATION_SEEDS)}"
+        )
     overlap = set(VALIDATION_SEEDS) & set(EVAL_SEEDS)
     if overlap:
         raise RuntimeError(f"validation seeds overlap the official evaluation seeds: {sorted(overlap)}")
 
 
+
+
+def _reuse_baseline(spec, tuned, steps, validation, directory):
+    """Score the saved default on the validation seeds when its training matches.
+
+    The copied file is the 100,000-step policy. A run that continued to
+    200,000 keeps that policy under the original checkpoint name and writes
+    the longer run separately. A mismatch trains Trial 0 instead.
+    """
+    sources = _official_checkpoints(spec, tuned, steps)
+    if sources is None:
+        return None
+    print(
+        f"{spec['name']} trial 0 reuses the saved default and scores it on the validation seeds.",
+        flush=True,
+    )
+    kept = []
+    for run_seed, source in sources:
+        destination = directory / f"seed_{run_seed}"
+        destination.mkdir(parents=True, exist_ok=True)
+        copied = destination / spec["checkpoint"]
+        shutil.copy2(source, copied)
+        agent = spec["load"](copied)
+        start = getattr(agent, "reset_episode", None)
+        score = evaluate(
+            agent.act_greedy,
+            episodes=len(validation),
+            seeds=tuple(validation),
+            on_episode_start=start if callable(start) else None,
+        )
+        reward, deliveries = _training_totals(source.parent / "training_log.csv", max_steps=steps)
+        kept.append(
+            {
+                "seed": int(run_seed),
+                "training_reward_sum": reward,
+                "training_deliveries": deliveries,
+                **_public_score(score),
+            }
+        )
+    record = _trial_record(spec, 0, steps, tuned, validation, kept, complete=True)
+    record["reused_baseline"] = True
+    (directory / "trial.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return record
+
+
+def _official_checkpoints(spec, tuned, steps):
+    """Paths of the saved default, or None when the procedure differs."""
+    folder = PROJECT_ROOT / "results" / "official" / spec["official"]
+    expected = replace(spec["settings"](), **_settings_ready(tuned)).as_dict()
+    if int(expected["total_env_steps"]) != int(steps):
+        return None
+    found = []
+    for run_seed in SEEDS:
+        seed_dir = folder / f"seed_{run_seed}"
+        protocol_path = seed_dir / "protocol.json"
+        checkpoint = seed_dir / spec["checkpoint"]
+        if not protocol_path.is_file() or not checkpoint.is_file():
+            return None
+        if not _checkpoint_is_budget(seed_dir, steps):
+            return None
+        protocol = json.loads(protocol_path.read_text(encoding="utf-8"))
+        if not _settings_match(protocol.get("settings") or {}, expected):
+            return None
+        found.append((int(run_seed), checkpoint))
+    return found
+
+
+def _checkpoint_is_budget(seed_dir, steps):
+    extension_path = seed_dir / "extension.json"
+    if not extension_path.is_file():
+        return False
+    extension = json.loads(extension_path.read_text(encoding="utf-8"))
+    if extension.get("extended"):
+        return int(extension.get("comparison_steps", -1)) == int(steps)
+    return int(extension.get("trained_steps", -1)) == int(steps)
+
+
+def _settings_match(saved, expected):
+    """True when every saved setting equals the trial, including untouched defaults."""
+    saved = dict(saved)
+    # Older PPO files omit this field. Those runs kept the forward logit at 0.
+    if "forward_bias" not in saved and "forward_bias" in expected:
+        saved["forward_bias"] = 0.0
+    if set(saved) != set(expected):
+        return False
+    return all(_same_setting(saved[key], value) for key, value in expected.items())
+
+
+def _same_setting(saved, expected):
+    if isinstance(saved, bool) or isinstance(expected, bool):
+        return bool(saved) is bool(expected)
+    if isinstance(saved, (int, float)) and isinstance(expected, (int, float)):
+        return math.isclose(float(saved), float(expected), rel_tol=1e-9, abs_tol=1e-12)
+    if isinstance(saved, (list, tuple)) and isinstance(expected, (list, tuple)):
+        return len(saved) == len(expected) and all(
+            _same_setting(left, right) for left, right in zip(saved, expected)
+        )
+    return saved == expected
 
 
 def _one_trial(spec, index, tuned, steps, validation, root):
@@ -425,10 +461,15 @@ def _one_trial(spec, index, tuned, steps, validation, root):
         saved is not None
         and saved.get("tuned") == ready
         and int(saved.get("steps", -1)) == int(steps)
+        and list(saved.get("validation_seeds") or []) == list(validation)
     )
     if same and saved.get("complete") is True:
         print(f"{spec['name']} trial {index} already finished", flush=True)
         return saved
+    if index == 0:
+        reused = _reuse_baseline(spec, ready, steps, validation, directory)
+        if reused is not None:
+            return reused
     kept = []
     if same:
         for row in saved.get("per_seed") or []:
@@ -535,11 +576,13 @@ def _public_score(score):
 
 
 
-def _training_totals(path):
+def _training_totals(path, max_steps=None):
     reward = 0.0
     deliveries = 0
     with Path(path).open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
+            if max_steps is not None and float(row["env_steps"]) > float(max_steps):
+                continue
             value = float(row["team_reward_sum"])
             reward += value
             if value > 0.0:
@@ -550,14 +593,19 @@ def _training_totals(path):
 
 
 def _select(finished):
-    """Highest mean validation return, then the smaller spread, then the earlier trial."""
+    """Highest mean return, then success rate, then the smaller spread, then fewer blocked forwards.
+
+    A tie keeps the earlier trial.
+    """
     if not finished:
         raise ValueError("the search finished no trials")
     return min(
         finished,
         key=lambda record: (
             -float(record["team_return_mean"]),
+            -float(record.get("success_rate") or 0.0),
             float(record["team_return_std"]),
+            float(record.get("blocked_forward_rate") or 0.0),
             int(record["trial"]),
         ),
     )
@@ -585,9 +633,10 @@ def _selection_payload(name, best, steps, validation):
         "training_deliveries": int(best["training_deliveries"]),
         "selection": (
             "Highest mean greedy team return across training seeds 0, 1, and 2 "
-            "on the validation episode seeds. A tie prefers the smaller sample "
-            "standard deviation, then the earlier trial. Trial 0 is the protocol "
-            "defaults. The five final evaluation seeds are not used here."
+            "on the validation episode seeds. A tie prefers the higher success "
+            "rate, then the smaller sample standard deviation, then the lower "
+            "blocked-forward rate, then the earlier trial. The default "
+            "evaluation seeds are not used here."
         ),
     }
 
@@ -659,6 +708,14 @@ def _write_comparison(path, scores):
 
 
 
+def _settings_ready(tuned):
+    ready = _json_ready(tuned)
+    if "hidden" in ready:
+        ready["hidden"] = tuple(int(width) for width in ready["hidden"])
+    return ready
+
+
+
 def _json_ready(tuned):
     ready = {}
     for key, value in tuned.items():
@@ -694,25 +751,73 @@ def _read_trials(path):
 
 
 
+def tuned_winner(records):
+    """The finished algorithm with the highest held-out team return.
+
+    Returns None until Q-learning, SARSA, REINFORCE, and PPO each have a
+    final score. A tie prefers the smaller spread, then the earlier name
+    in ALL_KEYS.
+    """
+    by_key = {item["key"]: item for item in records}
+    if any(not (by_key.get(key) or {}).get("final") for key in ALL_KEYS):
+        return None
+    order = {key: index for index, key in enumerate(ALL_KEYS)}
+    return min(
+        (by_key[key] for key in ALL_KEYS),
+        key=lambda item: (
+            -float(item["final"]["team_return_mean"]),
+            float(item["final"]["team_return_std"]),
+            order[item["key"]],
+        ),
+    )
+
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Tune Q-learning, SARSA, REINFORCE, and PPO on the shared warehouse.")
-    parser.add_argument("--algorithm", choices=("qlearning", "sarsa", "reinforce", "ppo", "all"), default="all")
+    parser = argparse.ArgumentParser(description="Tune the warehouse algorithms.")
+    parser.add_argument(
+        "--algorithm",
+        choices=("all", "shortlist", "qlearning", "sarsa", "reinforce", "ppo"),
+        default="all",
+        help="all tunes Q-learning, SARSA, REINFORCE, and PPO. shortlist tunes the top two saved baselines.",
+    )
     parser.add_argument("--stage", choices=("search", "final", "retrain", "all"), default="all")
-    parser.add_argument("--steps", type=int, default=20_000, help="Environment steps for each search trial.")
+    parser.add_argument(
+        "--steps",
+        type=int,
+        default=TUNE_ENV_STEPS,
+        help="Environment steps for each search trial. Defaults to 100,000.",
+    )
     parser.add_argument(
         "--final-steps",
         type=int,
         default=None,
-        help="Environment steps for the retraining. Defaults to the search budget.",
+        help="Kept for older commands. The final stage scores the saved search checkpoints and does not train.",
     )
     parser.add_argument("--seed", type=int, default=0, help="Kept for older commands. The search always trains seeds 0, 1, and 2.")
-    parser.add_argument("--eval-episodes", type=int, default=5, help="Validation episodes for each training seed. The final score uses five other episode seeds.")
+    parser.add_argument(
+        "--eval-episodes",
+        type=int,
+        default=len(VALIDATION_SEEDS),
+        help=(
+            "Must stay at 5. Every trial is scored on validation seeds "
+            "2000000, 2000001, 2000002, 2000003, and 2000004. "
+            "The final score uses the same 10 evaluation seeds as the default runs."
+        ),
+    )
     parser.add_argument("--max-trials", type=int, default=None)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args(argv)
 
 
-    names = list(SEARCH) if args.algorithm == "all" else [args.algorithm]
+    if args.algorithm == "all":
+        names = list(ALL_KEYS)
+    elif args.algorithm == "shortlist":
+        names = shortlisted_keys()
+    else:
+        names = [args.algorithm]
+    if args.algorithm in ("all", "shortlist"):
+        print(f"tuning: {', '.join(names)}", flush=True)
     final_steps = args.steps if args.final_steps is None else args.final_steps
     if args.stage in ("search", "all"):
         check_contract()
@@ -725,7 +830,19 @@ def main(argv=None):
         if args.stage == "retrain":
             check_contract()
             run_retrain(name, args.output, steps=TOTAL_ENV_STEPS if args.final_steps is None else args.final_steps)
-    return load_tuning(args.output)
+    saved = load_tuning(args.output)
+    if args.stage in ("final", "all", "retrain"):
+        winner = tuned_winner(saved)
+        if winner is not None:
+            final = winner["final"]
+            print(
+                f"best tuned algorithm: {winner['name']} "
+                f"trial {int(final['trial'])} "
+                f"team return {float(final['team_return_mean']):.2f} "
+                f"± {float(final['team_return_std']):.2f}",
+                flush=True,
+            )
+    return saved
 
 
 

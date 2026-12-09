@@ -1,6 +1,6 @@
 """Critic for PPO. The critic estimates the value V(s).
 
-V(s) is the expected discounted team return from this robot's observation.
+V(s) is the expected discounted return of this robot's own learning reward.
 The actor chooses the action. The critic does not. Its value is the baseline
 in the advantage, so a delivery is a large advantage when the critic did not
 already expect that return. The critic is trained by squared error against

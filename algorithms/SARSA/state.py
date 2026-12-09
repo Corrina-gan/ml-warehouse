@@ -20,10 +20,12 @@ column and row as well, so that bit is left out. Both robots share one
 table. An agent id would only split the same experience in two.
 
 The raw observation cannot name a requested shelf outside the 3x3 window.
-attach_task appends the offset to that shelf, and the offset to a goal
-only after the shelf has been picked up. The table stores the sign of
-each offset, so the same column and row can keep a different action when
-the request is somewhere else.
+attach_task appends the offset to the shelf assigned to this robot, and the offset to a goal
+only after the shelf has been picked up. It also appends the first step of
+an open path around shelves and the other robot. The table stores the sign
+of each offset and of that step, so the same column and row can keep a
+different action when the request, or the way around a rack, is somewhere
+else.
 
 Direction follows rware.warehouse.Direction: 0 up, 1 down, 2 left,
 3 right. Up decreases the row, down increases it, left decreases the
@@ -33,7 +35,7 @@ column, right increases it.
 import numpy as np
 
 from environment.config import OBS_SIZE
-from shared.task_features import TASK_EXTRA, TASK_OBS_SIZE
+from shared.task_features import TASK_OBS_SIZE
 
 # One sensor cell stores has_agent, a 4-bit direction, has_shelf, shelf_requested.
 _CELL_WIDTH = 7
@@ -56,6 +58,8 @@ STATE_FIELDS = (
     "shelf_dy",
     "goal_dx",
     "goal_dy",
+    "path_dx",
+    "path_dy",
 )
 
 
@@ -90,10 +94,16 @@ def state_key(observation):
 
 
 def _offset_signs(obs):
-    """Sign of the shelf offset, then the goal offset. Zero when absent."""
+    """Sign of the shelf offset, the goal offset, and the open path step."""
     if obs.shape[0] < OBS_SIZE + 4:
-        return (0, 0, 0, 0)
-    return tuple(_sign(obs[OBS_SIZE + index]) for index in range(TASK_EXTRA - 1))
+        shelf_goal = (0, 0, 0, 0)
+    else:
+        shelf_goal = tuple(_sign(obs[OBS_SIZE + index]) for index in range(4))
+    if obs.shape[0] < OBS_SIZE + 7:
+        path = (0, 0)
+    else:
+        path = (_sign(obs[OBS_SIZE + 5]), _sign(obs[OBS_SIZE + 6]))
+    return shelf_goal + path
 
 
 def _sign(value):

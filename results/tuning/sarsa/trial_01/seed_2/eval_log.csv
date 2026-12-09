@@ -1,0 +1,2 @@
+env_steps,team_return_mean,team_return_std,success_rate,deliveries_mean,blocked_forward_rate,length_mean,robot_return_mean
+100000,3.0,2.23606797749979,0.8,3.0,0.21179883945841393,500.0,1.400000 1.600000

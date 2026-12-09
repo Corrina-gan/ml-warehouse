@@ -1,0 +1,63 @@
+{
+  "combination": "Majority vote of the Q-learning, SARSA, REINFORCE, and PPO greedy actions saved for the same run seed. A tie takes the lowest action id.",
+  "members": [
+    "Q-learning",
+    "SARSA",
+    "REINFORCE",
+    "PPO"
+  ],
+  "missing_members": [],
+  "evaluation_seeds": [
+    10000000,
+    10000001,
+    10000002,
+    10000003,
+    10000004,
+    10000005,
+    10000006,
+    10000007,
+    10000008,
+    10000009
+  ],
+  "seeds": [
+    {
+      "run_seed": 0,
+      "team_return_mean": 1.0,
+      "success_rate": 0.5,
+      "blocked_forward_rate": 0.0,
+      "disagreement_rate": 1.0,
+      "majority_rate": 0.6405,
+      "split_rate": 0.3595,
+      "decisions": 10000,
+      "disagreements": 10000,
+      "majorities": 6405,
+      "splits": 3595
+    },
+    {
+      "run_seed": 1,
+      "team_return_mean": 0.0,
+      "success_rate": 0.0,
+      "blocked_forward_rate": 0.0,
+      "disagreement_rate": 0.9928,
+      "majority_rate": 0.9928,
+      "split_rate": 0.0,
+      "decisions": 10000,
+      "disagreements": 9928,
+      "majorities": 9928,
+      "splits": 0
+    },
+    {
+      "run_seed": 2,
+      "team_return_mean": 0.2,
+      "success_rate": 0.2,
+      "blocked_forward_rate": 0.0,
+      "disagreement_rate": 0.9993,
+      "majority_rate": 0.8274,
+      "split_rate": 0.1719,
+      "decisions": 10000,
+      "disagreements": 9993,
+      "majorities": 8274,
+      "splits": 1719
+    }
+  ]
+}
