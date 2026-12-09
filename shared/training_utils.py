@@ -144,6 +144,7 @@ def _one_step(env, observations, choose_actions):
     goals = tuple((int(x), int(y)) for x, y in warehouse.goals)
     requested_cells = tuple((int(shelf.x), int(shelf.y)) for shelf in queue)
     before = tuple(_robot_snapshot(agent, queue_ids) for agent in warehouse.agents)
+    standing_shelves = _standing_shelves(warehouse)
     # Only a loaded robot has a shelf to put down.
     free_cells = tuple(
         free_storage_cells(warehouse, agent) if agent.carrying_shelf is not None else ()
@@ -153,8 +154,17 @@ def _one_step(env, observations, choose_actions):
     after = tuple(_robot_snapshot(agent, queue_ids) for agent in warehouse.agents)
     next_observations = attach_task(warehouse, next_observations)
     paid = robot_rewards(rewards)
-    raw = team_reward(paid)
-    bonuses = robot_bonuses(before, after, requested_cells, goals, raw, actions, _progress(env), free_cells)
+    bonuses = robot_bonuses(
+        before,
+        after,
+        requested_cells,
+        goals,
+        paid,
+        actions,
+        _progress(env),
+        free_cells,
+        standing_shelves,
+    )
     return Transition(
         observations=observations,
         actions=actions,
@@ -166,8 +176,22 @@ def _one_step(env, observations, choose_actions):
     )
 
 
+def _standing_shelves(warehouse):
+    """Shelf cells nobody is carrying, from before the step."""
+    carried = {
+        id(agent.carrying_shelf)
+        for agent in warehouse.agents
+        if agent.carrying_shelf is not None
+    }
+    return tuple(
+        (int(shelf.x), int(shelf.y))
+        for shelf in warehouse.shelfs
+        if id(shelf) not in carried
+    )
+
+
 def _progress(env):
-    """Best-distance record for this environment. A finished episode clears it."""
+    """Distance record for this environment. A finished episode clears it."""
     record = getattr(env, "_progress_record", None)
     if record is None:
         record = ProgressRecord()

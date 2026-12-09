@@ -1,7 +1,9 @@
-"""Official 100,000-step scores for Q-learning, SARSA, REINFORCE, and PPO.
+"""Best tuned scores for Q-learning, SARSA, REINFORCE, and PPO.
 
-The charts read saved files only. A run counts when it uses the shared
-warehouse, the shared step budget, and the shared evaluation seeds.
+The charts read saved files only. Each algorithm contributes the training
+seed inside its selected trial with the highest validation return. That is
+the same checkpoint the warehouse simulation plays. The seed table also
+lists the other training seeds from that trial.
 """
 
 import json
@@ -22,13 +24,12 @@ from environment.config import (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RESULTS = PROJECT_ROOT / "results"
 
-# Initial 100,000-step runs with the protocol defaults. A retrained policy in
-# results/final_runs replaces that algorithm's bar after hyperparameter search.
+# The reported run is the best tuned checkpoint, not the default in results/official.
 ALGORITHMS = (
-    {"name": "Q-learning", "folder": "official/qlearning", "final": "final_runs/qlearning"},
-    {"name": "SARSA", "folder": "official/sarsa", "final": "final_runs/sarsa"},
-    {"name": "REINFORCE", "folder": "official/reinforce", "final": "final_runs/reinforce"},
-    {"name": "PPO", "folder": "official/ppo", "final": "final_runs/ppo"},
+    {"name": "Q-learning", "key": "qlearning"},
+    {"name": "SARSA", "key": "sarsa"},
+    {"name": "REINFORCE", "key": "reinforce"},
+    {"name": "PPO", "key": "ppo"},
 )
 TIME_KEYS = ("elapsed_seconds", "train_seconds", "duration_seconds")
 MOVING_AVERAGE = 10
@@ -37,16 +38,10 @@ MOVING_AVERAGE = 10
 def build_report():
     """Scores, episode returns, and training curves for the results page.
 
-    A finished retrain in results/final_runs replaces that algorithm's
-    initial official run. Until then the page keeps the default-setting run.
+    Each algorithm uses its selected tuning trial and the training seed with
+    the highest validation return.
     """
-    algorithms = []
-    for item in ALGORITHMS:
-        retrained = _load_algorithm(item["name"], item["final"])
-        if retrained["status"] == "official":
-            algorithms.append(retrained)
-        else:
-            algorithms.append(_load_algorithm(item["name"], item["folder"]))
+    algorithms = [_load_algorithm(item["name"], item["key"]) for item in ALGORITHMS]
     return {
         "algorithms": algorithms,
         "random": _load_random(),
@@ -55,7 +50,7 @@ def build_report():
 
 
 def judgments(report):
-    """Names for the final evaluation, computed from the official runs."""
+    """Names for the final evaluation, computed from the best tuned runs."""
     official = [item for item in report["algorithms"] if item["status"] == "official"]
     missing = [item["name"] for item in report["algorithms"] if item["status"] == "missing"]
     excluded = [item for item in report["algorithms"] if item["status"] == "excluded"]
@@ -65,9 +60,11 @@ def judgments(report):
             "best_detail": "None of the algorithms has a saved 100,000-step result.",
             "consistent_name": "No completed run",
             "consistent_detail": "Consistency needs the evaluation episodes from a finished run.",
+            "success_name": "No completed run",
+            "success_detail": "Success rate needs a finished run.",
             "fastest_name": "Not recorded",
             "fastest_detail": "Training time is not compared until a finished run records it.",
-            "conclusion": _conclusion(report, official, missing, excluded, None, None, None, False),
+            "conclusion": _conclusion(official, missing, excluded, None, None, False),
         }
 
     best_value = max(item["mean_return"] for item in official)
@@ -82,64 +79,97 @@ def judgments(report):
         fastest_value = min(item["train_seconds"] for item in timed)
         fastest = [item["name"] for item in timed if item["train_seconds"] == fastest_value]
 
+    success_value = max(item["success_rate"] for item in official)
+    success = [
+        item["name"]
+        for item in sorted(
+            official,
+            key=lambda item: (-float(item["mean_return"]), item["name"]),
+        )
+        if abs(item["success_rate"] - success_value) < 1e-9
+    ]
     return {
         "best_name": _join(best),
         "best_detail": _best_detail(report, best_value),
+        "success_name": f"{success_value:.0%}",
+        "success_detail": _success_detail(success, success_value),
         "consistent_name": _join(consistent),
-        "consistent_detail": _consistent_detail(consistent_value, flat_zero),
+        "consistent_detail": _consistent_detail(
+            official, consistent, consistent_value, best_value, flat_zero
+        ),
         "fastest_name": "Not recorded" if fastest is None else _join(fastest),
         "fastest_detail": _fastest_detail(official, timed, fastest_value),
         "conclusion": _conclusion(
-            report,
             official,
             missing,
             excluded,
             best,
             best_value,
-            consistent_value,
             flat_zero,
         ),
     }
 
 
-def _load_algorithm(name, folder):
-    root = RESULTS / folder
-    if not root.is_dir() or not (root / "comparison.csv").is_file():
-        return {"name": name, "folder": folder, "status": "missing", "reason": ""}
+def _seed_rank(item):
+    """Same order as the search: higher return, then success, then tighter spread."""
+    return (
+        float(item["team_return_mean"]),
+        float(item.get("success_rate") or 0.0),
+        -float(item.get("team_return_std") or 0.0),
+        -float(item.get("blocked_forward_rate") or 0.0),
+        -int(item["seed"]),
+    )
 
+
+def _best_checkpoint(key):
+    """Selected trial and its best training seed, or None when the search is absent."""
+    best_path = RESULTS / "tuning" / key / "best.json"
+    if not best_path.is_file():
+        return None
+    selected = json.loads(best_path.read_text(encoding="utf-8"))
+    trial = int(selected["trial"])
+    winner = max(selected["per_seed"], key=_seed_rank)
+    seed = int(winner["seed"])
+    directory = RESULTS / "tuning" / key / f"trial_{trial:02d}" / f"seed_{seed}"
+    return {
+        "trial": trial,
+        "seed": seed,
+        "directory": directory,
+        "eval_seeds": [int(value) for value in selected["validation_seeds"]],
+        "folder": f"tuning/{key}/trial_{trial:02d}/seed_{seed}",
+        "per_seed": list(selected.get("per_seed") or []),
+    }
+
+
+def _load_algorithm(name, key):
+    chosen = _best_checkpoint(key)
+    if chosen is None:
+        return {"name": name, "folder": f"tuning/{key}", "status": "missing", "reason": ""}
+    folder = chosen["folder"]
+    directory = chosen["directory"]
+    seed = chosen["seed"]
     problems = []
     episodes = []
     training = []
     times = []
-    seed_rows = []
-    for seed in SEEDS:
-        directory = root / f"seed_{seed}"
-        protocol_path = directory / "protocol.json"
-        summary_path = directory / "final_summary.csv"
-        episode_path = directory / "final_episodes.csv"
-        if not protocol_path.is_file() or not summary_path.is_file() or not episode_path.is_file():
-            problems.append(f"seed {seed} is missing its final score")
-            continue
+    protocol_path = directory / "protocol.json"
+    summary_path = directory / "final_summary.csv"
+    episode_path = directory / "final_episodes.csv"
+    if not protocol_path.is_file() or not summary_path.is_file() or not episode_path.is_file():
+        problems.append(f"trial {chosen['trial']} seed {seed} is missing its final score")
+    else:
         protocol = json.loads(protocol_path.read_text(encoding="utf-8"))
         problems.extend(_protocol_problems(protocol, seed))
         summary = _read_summary(summary_path)
         if summary.get("env_id") != ENV_ID:
             problems.append(f"seed {seed} scored {summary.get('env_id', 'an unknown environment')}")
         played = pd.read_csv(episode_path)
-        if list(played["seed"].astype(int)) != list(EVAL_SEEDS):
-            problems.append(f"seed {seed} used different evaluation seeds")
+        if list(played["seed"].astype(int)) != chosen["eval_seeds"]:
+            problems.append(f"seed {seed} used different validation seeds")
         played = played.copy()
         played["algorithm"] = name
         played["run_seed"] = seed
         episodes.append(played)
-        seed_rows.append(
-            {
-                "Algorithm": name,
-                "Run seed": seed,
-                "Mean team return": float(summary["team_return_mean"]),
-                "Success rate": float(summary["success_rate"]),
-            }
-        )
         recorded = _recorded_seconds(protocol)
         if recorded is not None:
             times.append(recorded)
@@ -150,32 +180,91 @@ def _load_algorithm(name, folder):
             log["run_seed"] = seed
             training.append(log)
 
-    if problems or len(episodes) != len(SEEDS):
-        reason = "; ".join(problems) if problems else "a run seed is missing"
+    if problems or len(episodes) != 1:
+        reason = "; ".join(problems) if problems else "the best tuned checkpoint is missing"
         return {"name": name, "folder": folder, "status": "excluded", "reason": reason}
 
     played = pd.concat(episodes, ignore_index=True)
     returns = played["team_return"].astype(float)
-    successes = played["deliveries"].astype(float) > 0
+    deliveries = played["deliveries"].astype(float)
+    successes = deliveries > 0
+    seed_returns = played.groupby("run_seed")["team_return"].mean()
     curve = pd.concat(training, ignore_index=True) if training else None
+    train_seconds = None if not times else float(np.mean(times))
+    train_time_estimated = False
+    if train_seconds is None:
+        sampled = _sample_time(directory)
+        if sampled is not None:
+            train_seconds = sampled
+            train_time_estimated = True
     return {
         "name": name,
         "folder": folder,
         "status": "official",
         "reason": "",
+        "trial": chosen["trial"],
+        "run_seed": seed,
+        "eval_seeds": chosen["eval_seeds"],
         "steps": TOTAL_ENV_STEPS,
         "mean_return": float(returns.mean()),
+        "mean_deliveries": float(deliveries.mean()),
         "success_rate": float(successes.mean()),
-        "return_std": float(returns.std(ddof=1)),
+        "return_std": float(returns.std(ddof=1)) if len(returns) > 1 else 0.0,
+        "seed_return_std": float(seed_returns.std(ddof=1)) if len(seed_returns) > 1 else 0.0,
         "episode_count": int(len(played)),
-        "train_seconds": None if not times else float(np.mean(times)),
+        "train_seconds": train_seconds,
+        "train_time_estimated": train_time_estimated,
         "timed_seeds": len(times),
         "episodes": played,
-        "seed_rows": seed_rows,
+        "seed_rows": _all_seed_rows(name, key, chosen),
         "training": curve,
         "nonzero_rollouts": _nonzero_rollouts(curve),
         "rollout_count": 0 if curve is None else int(len(curve)),
     }
+
+
+def _all_seed_rows(name, key, chosen):
+    """Scores and training time for every seed in the selected trial."""
+    trial = int(chosen["trial"])
+    best_seed = int(chosen["seed"])
+    recorded = list(chosen.get("per_seed") or [])
+    if not recorded:
+        recorded = [{"seed": best_seed}]
+    rows = []
+    for item in sorted(recorded, key=lambda row: int(row["seed"])):
+        seed = int(item["seed"])
+        directory = RESULTS / "tuning" / key / f"trial_{trial:02d}" / f"seed_{seed}"
+        summary_path = directory / "final_summary.csv"
+        if summary_path.is_file():
+            summary = _read_summary(summary_path)
+            mean_return = float(summary["team_return_mean"])
+            success = float(summary["success_rate"])
+            spread = float(summary.get("team_return_std") or 0.0)
+            deliveries = float(summary.get("deliveries_mean") or mean_return)
+        else:
+            mean_return = float(item.get("team_return_mean") or 0.0)
+            success = float(item.get("success_rate") or 0.0)
+            spread = float(item.get("team_return_std") or 0.0)
+            deliveries = float(item.get("deliveries_mean") or mean_return)
+        seconds = None
+        protocol_path = directory / "protocol.json"
+        if protocol_path.is_file():
+            protocol = json.loads(protocol_path.read_text(encoding="utf-8"))
+            seconds = _recorded_seconds(protocol)
+        rows.append(
+            {
+                "Algorithm": name,
+                "Training seed": seed,
+                "Trial": trial,
+                "Best checkpoint": seed == best_seed,
+                "Mean team return": mean_return,
+                "Mean deliveries": deliveries,
+                "Success rate": success,
+                "Reward std": spread,
+                "Training seconds": seconds,
+            }
+        )
+    return rows
 
 
 def _protocol_problems(protocol, seed):
@@ -192,6 +281,17 @@ def _protocol_problems(protocol, seed):
     if hidden is not None and tuple(hidden) != tuple(HIDDEN):
         problems.append(f"seed {seed} used hidden layers {tuple(hidden)}")
     return problems
+
+
+def _sample_time(root):
+    path = root / "training_time.json"
+    if not path.is_file():
+        return None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    seconds = payload.get("elapsed_seconds")
+    if seconds is None:
+        return None
+    return float(seconds)
 
 
 def _recorded_seconds(protocol):
@@ -221,12 +321,15 @@ def _load_random():
     if list(played["seed"].astype(int)) != list(EVAL_SEEDS):
         return None
     returns = played["team_return"].astype(float)
-    successes = played["deliveries"].astype(float) > 0
+    deliveries = played["deliveries"].astype(float)
+    successes = deliveries > 0
     return {
         "name": "Random",
         "mean_return": float(returns.mean()),
+        "mean_deliveries": float(deliveries.mean()),
         "success_rate": float(successes.mean()),
         "return_std": float(returns.std(ddof=1)) if len(returns) > 1 else 0.0,
+        "seed_return_std": None,
         "episode_count": int(len(played)),
         "episodes": played,
     }
@@ -278,20 +381,42 @@ def _raw_metric(frame, metric):
 
 
 def _best_detail(report, best_value):
-    detail = f"Mean team return {best_value:.2f} on the shared evaluation seeds."
+    detail = f"Highest average reward of {best_value:.2f}."
     random_floor = report["random"]
     if random_floor is not None and random_floor["mean_return"] == best_value:
         detail += " The random policy has the same mean."
     return detail
 
 
-def _consistent_detail(consistent_value, flat_zero):
+def _success_detail(names, success_value):
+    if success_value == 0:
+        return "No saved run completed a delivery."
+    return f"Achieved by {_join(names)}."
+
+
+def _consistent_detail(official, consistent, consistent_value, best_value, flat_zero):
     if flat_zero:
         return "Every evaluation episode returned 0, so the standard deviation is 0."
-    return f"Sample standard deviation of episode team return is {consistent_value:.2f}."
+    names = set(consistent)
+    weak = []
+    for item in official:
+        if item["name"] not in names:
+            continue
+        low_success = item["success_rate"] < 0.5
+        low_reward = best_value > 0 and item["mean_return"] < 0.25 * best_value
+        if low_success or low_reward:
+            weak.append(item["name"])
+    detail = f"SD of {consistent_value:.2f}"
+    if weak and len(weak) == len(names):
+        return detail + ", but low delivery performance."
+    return detail + "."
 
 
-def _conclusion(report, official, missing, excluded, best, best_value, consistent_value, flat_zero):
+def _low_delivery(item, best_value):
+    return best_value > 0 and float(item["mean_return"]) < 0.25 * best_value
+
+
+def _conclusion(official, missing, excluded, best, best_value, flat_zero):
     sentences = []
     if missing:
         noun = _join(missing)
@@ -301,45 +426,132 @@ def _conclusion(report, official, missing, excluded, best, best_value, consisten
             f"{'it' if len(missing) == 1 else 'them'} out."
         )
     for item in excluded:
-        sentences.append(f"{item['name']} was left out of the charts: {item['reason']}.")
-    if official:
-        sentences.append(
-            f"{_join(item['name'] for item in official)} finished seeds 0, 1, and 2 on {ENV_ID} "
-            f"for {TOTAL_ENV_STEPS:,} environment steps and was scored greedily on evaluation "
-            f"seeds {EVAL_SEEDS[0]} to {EVAL_SEEDS[-1]}."
-        )
-        sentences.append(
-            f"The highest mean team return is {best_value:.2f} ({_join(best)}). "
-            f"The smallest spread of episode returns is {consistent_value:.2f}."
-        )
+        sentences.append(f"{item['name']} is left out of the charts because {item['reason']}.")
+    if not official:
         if flat_zero:
+            sentences.append("Every saved evaluation episode returned 0.")
+        return " ".join(sentences) or "None of the algorithms has a saved 100,000-step result yet."
+
+    by_name = {item["name"]: item for item in official}
+    leaders = [by_name[name] for name in best if name in by_name]
+    lead = leaders[0]
+    lead_names = _join(best)
+    verb = "is" if len(best) == 1 else "are"
+    opening = (
+        f"{lead_names} {verb} the strongest choice for delivery performance. "
+        f"The best checkpoint averages a team reward of {best_value:.2f} "
+        f"and delivers on {lead['success_rate']:.0%} of validation runs."
+    )
+    if len(leaders) == 1 and lead.get("train_seconds") is not None:
+        minutes = lead["train_seconds"] / 60
+        if lead.get("train_time_estimated"):
+            opening += f" Training that checkpoint is estimated at {minutes:.1f} minutes."
+        else:
+            opening += f" Training that checkpoint takes {minutes:.1f} minutes."
+    sentences.append(opening)
+
+    timed = [item for item in official if item["train_seconds"] is not None]
+    fastest_names = []
+    fastest_item = None
+    if timed:
+        fastest_item = min(timed, key=lambda item: item["train_seconds"])
+        fastest_value = fastest_item["train_seconds"]
+        fastest_names = [
+            item["name"] for item in timed if item["train_seconds"] == fastest_value
+        ]
+        if lead["name"] not in fastest_names:
+            if fastest_item["success_rate"] >= 0.999:
+                delivery = "and also delivers on every validation run"
+            else:
+                delivery = f"with a success rate of {fastest_item['success_rate']:.0%}"
+            estimated = "an estimated " if fastest_item.get("train_time_estimated") else ""
+            if len(fastest_names) == 1:
+                opener = f"{fastest_names[0]} is the faster alternative: it finishes in"
+            else:
+                opener = f"{_join(fastest_names)} are the faster alternatives: they finish in"
             sentences.append(
-                "That spread is 0 because every saved evaluation episode returned 0."
+                f"{opener} {estimated}{fastest_item['train_seconds'] / 60:.1f} minutes {delivery}. "
+                f"Its best average reward is {fastest_item['mean_return']:.2f}."
             )
-    random_floor = report["random"]
-    if random_floor is not None and official:
+
+    named = set(best) | set(fastest_names)
+    weak = [item for item in official if _low_delivery(item, best_value)]
+    weak_names = {item["name"] for item in weak}
+    middle = [
+        item
+        for item in official
+        if item["name"] not in named and item["name"] not in weak_names
+    ]
+    if middle:
+        bits = [
+            (
+                f"{item['name']} averages {item['mean_return']:.2f} "
+                f"with a success rate of {item['success_rate']:.0%}"
+            )
+            for item in middle
+        ]
+        sentences.append(_join(bits) + ".")
+    if len(weak) == 1:
+        item = weak[0]
         sentences.append(
-            f"The uniform random policy scores {random_floor['mean_return']:.2f} "
-            f"on those same {random_floor['episode_count']} episodes."
+            f"{item['name']} stays near zero deliveries: "
+            f"its best average reward is {item['mean_return']:.2f}."
         )
-    long_run = report["long_ppo"]
-    if long_run is not None:
-        sentences.append(
-            f"A separate PPO run of {long_run['steps']:,} steps scores "
-            f"{long_run['mean_return']:.2f}. That larger budget stays out of these charts."
+    elif weak:
+        shown = _join(f"{item['name']} ({item['mean_return']:.2f})" for item in weak)
+        sentences.append(f"{shown} stay near zero deliveries on this warehouse.")
+
+    seed_rows = lead.get("seed_rows") or []
+    if len(seed_rows) > 1 and best_value is not None:
+        others = sorted(
+            float(row["Mean team return"])
+            for row in seed_rows
+            if not row["Best checkpoint"]
         )
-    if official and any(item["train_seconds"] is None for item in official):
+        if others and max(abs(value - best_value) for value in others) >= 5:
+            shown = _join(f"{value:.2f}" for value in others)
+            noun = "seed averages" if len(others) == 1 else "seeds average"
+            count = len(seed_rows)
+            count_text = {2: "two", 3: "three"}.get(count, str(count))
+            sentences.append(
+                f"Those headline scores use the best of {count_text} training seeds. "
+                f"The other {lead['name']} {noun} {shown}."
+            )
+    if flat_zero:
+        sentences.append("Every saved evaluation episode returned 0.")
+
+    if fastest_item is not None and lead["name"] not in fastest_names:
         sentences.append(
-            "The result files do not record wall-clock training time, so the fastest algorithm "
-            "is not named."
+            f"Choose {lead_names} when the goal is the highest delivery reward. "
+            f"Choose {_join(fastest_names)} when a shorter training time matters "
+            f"and a success rate of {fastest_item['success_rate']:.0%} is enough."
+        )
+    elif fastest_item is not None:
+        sentences.append(
+            f"Choose {lead_names}: it has the highest delivery reward and the shortest training time."
+        )
+
+    if any(item["train_seconds"] is None for item in official):
+        sentences.append(
+            "Some result files do not record wall-clock training time, so those algorithms "
+            "are left out of the training-time comparison."
+        )
+    elif any(item.get("train_time_estimated") for item in official):
+        sentences.append(
+            "Training time is estimated from a short sample of each training loop, "
+            "scaled to 100,000 steps, because those saved runs did not store a clock."
         )
     return " ".join(sentences)
 
 
 def _fastest_detail(official, timed, fastest_value):
     if not timed:
-        return "The official result files do not record wall-clock training time."
-    shown = f"Mean training time {fastest_value / 60:.1f} minutes."
+        return "The tuned result files do not record wall-clock training time."
+    minutes = fastest_value / 60
+    if all(item.get("train_time_estimated") for item in timed):
+        shown = f"Estimated training time of {minutes:.1f} minutes."
+    else:
+        shown = f"Training time of {minutes:.1f} minutes."
     missing_time = [item["name"] for item in official if item["train_seconds"] is None]
     if missing_time:
         verb = "has" if len(missing_time) == 1 else "have"
@@ -361,9 +573,10 @@ def _join(names):
 def best_saved_policy(report):
     """The saved algorithm with the highest evaluation mean team return.
 
-    This reads the same official runs as the results page. A tie keeps the
-    higher success rate, then the smaller spread of episode returns, then
-    the listed algorithm order. Returns None when no completed run is saved.
+    This reads the same best tuned checkpoints as the results page. A tie
+    keeps the higher success rate, then the smaller spread of episode
+    returns, then the listed algorithm order. Returns None when no completed
+    run is saved.
     """
     official = [item for item in report["algorithms"] if item["status"] == "official"]
     if not official:

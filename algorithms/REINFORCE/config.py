@@ -50,12 +50,12 @@ class REINFORCESettings:
     destination_scale: float = 2.0 * DIAMETER
     coordinate_scale: float = 0.1
     requested_scale: float = 10.0
-    # Replay: keep the episodes with the most deliveries and learn from them
-    # again after every update. A good episode is too valuable to use only once.
-    replay_size: int = 32
-    replay_updates: int = 6
-    replay_episodes: int = 4
-    replay_coef: float = 3.0
+    # Replay is off for the official baseline. A positive replay_updates
+    # would train the best delivery episodes again after every update.
+    replay_size: int = 0
+    replay_updates: int = 0
+    replay_episodes: int = 0
+    replay_coef: float = 0.0
     total_env_steps: int = TOTAL_ENV_STEPS
     eval_every_steps: int = EVAL_EVERY_STEPS
 

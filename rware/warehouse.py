@@ -31,9 +31,10 @@ class _VectorWriter:
 class Action(Enum):
     NOOP = 0
     FORWARD = 1
-    LEFT = 2
-    RIGHT = 3
-    TOGGLE_LOAD = 4
+    BACKWARD = 2
+    LEFT = 3
+    RIGHT = 4
+    TOGGLE_LOAD = 5
 
 
 class Direction(Enum):
@@ -41,6 +42,15 @@ class Direction(Enum):
     DOWN = 1
     LEFT = 2
     RIGHT = 3
+
+
+# Column, row. Up decreases the row. Backward uses the opposite step.
+_DIRECTION_STEP = {
+    Direction.UP: (0, -1),
+    Direction.DOWN: (0, 1),
+    Direction.LEFT: (-1, 0),
+    Direction.RIGHT: (1, 0),
+}
 
 
 class RewardType(Enum):
@@ -100,19 +110,18 @@ class Agent(Entity):
             return (_LAYER_AGENTS,)
 
     def req_location(self, grid_size) -> Tuple[int, int]:
-        if self.req_action != Action.FORWARD:
+        if self.req_action == Action.FORWARD:
+            step_x, step_y = _DIRECTION_STEP[self.dir]
+        elif self.req_action == Action.BACKWARD:
+            step_x, step_y = _DIRECTION_STEP[self.dir]
+            step_x, step_y = -step_x, -step_y
+        else:
             return self.x, self.y
-        elif self.dir == Direction.UP:
-            return self.x, max(0, self.y - 1)
-        elif self.dir == Direction.DOWN:
-            return self.x, min(grid_size[0] - 1, self.y + 1)
-        elif self.dir == Direction.LEFT:
-            return max(0, self.x - 1), self.y
-        elif self.dir == Direction.RIGHT:
-            return min(grid_size[1] - 1, self.x + 1), self.y
-
-        raise ValueError(
-            f"Direction is {self.dir}. Should be one of {[v for v in Direction]}"
+        # A step off the map stays in the current cell. The collision graph
+        # then sees a robot that did not ask to enter another cell.
+        return (
+            min(max(self.x + step_x, 0), grid_size[1] - 1),
+            min(max(self.y + step_y, 0), grid_size[0] - 1),
         )
 
     def req_direction(self) -> Direction:
@@ -872,7 +881,7 @@ class Warehouse(gym.Env):
         failed_agents = set(self.agents) - commited_agents
 
         for agent in failed_agents:
-            assert agent.req_action == Action.FORWARD
+            assert agent.req_action in (Action.FORWARD, Action.BACKWARD)
             agent.req_action = Action.NOOP
 
         rewards = np.zeros(self.n_agents)
@@ -880,7 +889,7 @@ class Warehouse(gym.Env):
         for agent in self.agents:
             agent.prev_x, agent.prev_y = agent.x, agent.y
 
-            if agent.req_action == Action.FORWARD:
+            if agent.req_action in (Action.FORWARD, Action.BACKWARD):
                 agent.x, agent.y = agent.req_location(self.grid_size)
                 if agent.carrying_shelf:
                     agent.carrying_shelf.x, agent.carrying_shelf.y = agent.x, agent.y

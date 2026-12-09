@@ -9,6 +9,7 @@ from environment.config import (
     EVAL_EVERY_STEPS,
     EVAL_SEED_START,
     EVAL_SEEDS,
+    BACKWARD,
     FORWARD,
     GAMMA,
     HIDDEN,
@@ -23,8 +24,10 @@ from environment.config import (
     RIGHT,
     SEEDS,
     TOGGLE_LOAD,
+    EXTENDED_ENV_STEPS,
     TOTAL_ENV_STEPS,
     TRAIN_SEED_STRIDE,
+    TUNE_ENV_STEPS,
 )
 from environment.environment import check_contract, make_warehouse
 
@@ -37,6 +40,7 @@ __all__ = [
     "EVAL_EVERY_STEPS",
     "EVAL_SEED_START",
     "EVAL_SEEDS",
+    "BACKWARD",
     "FORWARD",
     "GAMMA",
     "HIDDEN",
@@ -51,8 +55,10 @@ __all__ = [
     "RIGHT",
     "SEEDS",
     "TOGGLE_LOAD",
+    "EXTENDED_ENV_STEPS",
     "TOTAL_ENV_STEPS",
     "TRAIN_SEED_STRIDE",
+    "TUNE_ENV_STEPS",
     "check_contract",
     "make_warehouse",
 ]

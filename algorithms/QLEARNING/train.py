@@ -7,6 +7,12 @@ Run from the project root:
 That trains seeds 0, 1, and 2 for 100,000 environment steps each. The greedy
 policy is scored every 10,000 steps on the held-out evaluation seeds. The
 number to compare with SARSA, REINFORCE, and PPO is team_return_mean.
+If that delivery mean is still higher at 100,000 steps than at the previous
+check, training continues to 200,000. The comparison score stays the
+100,000-step score.
+
+The files go to results/official/qlearning, the same official folder as
+SARSA, REINFORCE, and PPO.
 
 One episode follows the Q-learning control loop:
 
@@ -28,6 +34,7 @@ import argparse
 import csv
 import json
 import random
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -41,10 +48,11 @@ from environment.environment import check_contract, make_warehouse
 from shared.episode_debug import write_episode_debug
 from shared.evaluation import evaluate, format_score
 from shared.seeding import first_episode_seed, set_seed
+from shared.step_budget import extension_decision, write_extension
 from shared.training_utils import is_true_terminal, iterate_episode
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_OUTPUT = PROJECT_ROOT / "results" / "qlearning"
+DEFAULT_OUTPUT = PROJECT_ROOT / "results" / "official" / "qlearning"
 
 
 def run_q_learning_episode(env, agent, seed, step_limit):
@@ -59,6 +67,7 @@ def run_q_learning_episode(env, agent, seed, step_limit):
 
     length = 0
     team_reward_sum = 0.0
+    shaping_sum = 0.0
     abs_td = []
     epsilon = agent.epsilon
     transitions = []
@@ -66,6 +75,7 @@ def run_q_learning_episode(env, agent, seed, step_limit):
         transitions.append(transition)
         reward = transition.learning_rewards
         team_reward_sum += transition.team_reward
+        shaping_sum += transition.learning_reward - transition.team_reward
         length += 1
         true_terminal = is_true_terminal(step_index, transition.terminated, transition.truncated)
 
@@ -89,6 +99,7 @@ def run_q_learning_episode(env, agent, seed, step_limit):
         "team_reward_sum": float(team_reward_sum),
         "epsilon": float(epsilon),
         "mean_abs_td": mean_abs_td,
+        "shaping_sum": shaping_sum,
         "q_states": len(agent.q),
         "transitions": tuple(transitions),
     }
@@ -113,10 +124,14 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
     seed = first_episode_seed(run_seed)
     last_eval_step = None
     score = None
+    comparison_score = None
+    extension_note = None
+    budget = settings.total_env_steps
+    started = time.perf_counter()
 
     try:
-        while steps < settings.total_env_steps:
-            remaining = settings.total_env_steps - steps
+        while steps < budget:
+            remaining = budget - steps
             stats = run_q_learning_episode(env, agent, seed=seed, step_limit=remaining)
             steps += stats["length"]
             episode += 1
@@ -125,7 +140,7 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
                     directory,
                     episode,
                     stats["transitions"],
-                    keep_trace=episode == 1 or steps >= settings.total_env_steps,
+                    keep_trace=episode == 1 or steps >= budget,
                 )
             seed += 1
             row = {
@@ -133,33 +148,66 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
                 "seed": run_seed,
                 "episode": episode,
                 "team_reward_sum": stats["team_reward_sum"],
+                "shaping_sum": stats["shaping_sum"],
                 "epsilon": stats["epsilon"],
                 "mean_abs_td": stats["mean_abs_td"],
                 "q_states": stats["q_states"],
             }
             training_rows.append(row)
-            _print_episode(row, settings.total_env_steps)
+            _print_episode(row, budget)
 
             if _due(steps, settings.eval_every_steps) and eval_episodes > 0:
                 score = _evaluate(agent, eval_episodes, eval_seeds)
                 last_eval_step = steps
                 eval_rows.append(_eval_row(steps, score))
                 print(format_score(score), flush=True)
+                budget, decision = extension_decision(budget, steps, eval_rows, settings.total_env_steps)
+                if decision is not None and extension_note is None:
+                    comparison_score = score
+                    extension_note = decision
+                    if decision["extended"]:
+                        agent.save(directory / "qlearning.npz")
+                        print(
+                            f"saved the {settings.total_env_steps}-step comparison policy",
+                            flush=True,
+                        )
     finally:
         env.close()
+    # The clock covers the learning loop, including any eval inside it.
+    # The final score below is recorded separately and is not training time.
+    elapsed = time.perf_counter() - started
 
-    agent.save(directory / "qlearning.npz")
+    extended = bool(extension_note and extension_note["extended"])
+    if extended:
+        agent.save(directory / "qlearning_extended.npz")
+        print(f"saved the {steps}-step policy", flush=True)
+    else:
+        agent.save(directory / "qlearning.npz")
     if eval_episodes > 0 and last_eval_step != steps:
         score = _evaluate(agent, eval_episodes, eval_seeds)
         eval_rows.append(_eval_row(steps, score))
         print(format_score(score), flush=True)
 
+    official = comparison_score if comparison_score is not None else score
     _write_csv(directory / "training_log.csv", training_rows)
     _write_csv(directory / "eval_log.csv", eval_rows)
-    _write_protocol(directory / "protocol.json", run_seed, settings, eval_episodes, score)
-    if score is not None:
-        _write_final_score(directory, score)
-    return score
+    write_extension(directory, extension_note, steps)
+    _write_protocol(
+        directory / "protocol.json",
+        run_seed,
+        settings,
+        eval_episodes,
+        official,
+        elapsed,
+        trained_env_steps=steps,
+        extended=extended,
+        extended_return=None if not extended or score is None else score["team_return_mean"],
+    )
+    if official is not None:
+        _write_final_score(directory, official)
+    if extended and score is not None:
+        _write_final_score(directory, score, "extended_summary.csv", "extended_episodes.csv")
+    return official
 
 
 def _due(steps, eval_every):
@@ -216,9 +264,9 @@ def _eval_row(steps, score):
     }
 
 
-def _write_final_score(directory, score):
-    summary_path = directory / "final_summary.csv"
-    episodes_path = directory / "final_episodes.csv"
+def _write_final_score(directory, score, summary_name="final_summary.csv", episodes_name="final_episodes.csv"):
+    summary_path = directory / summary_name
+    episodes_path = directory / episodes_name
     with summary_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["metric", "value"])
@@ -256,24 +304,42 @@ def _write_final_score(directory, score):
             writer.writerow(row)
 
 
-def _write_protocol(path, run_seed, settings, eval_episodes, score):
+def _write_protocol(
+    path,
+    run_seed,
+    settings,
+    eval_episodes,
+    score,
+    elapsed_seconds=None,
+    trained_env_steps=None,
+    extended=False,
+    extended_return=None,
+):
     protocol = {
         "algorithm": "Q-learning",
         "run_seed": run_seed,
         "first_episode_seed": first_episode_seed(run_seed),
         "learning_signal": (
             "each robot's warehouse reward plus its own stage bonus: +0.05 per cell "
-            "closer to a requested shelf, +0.20 for picking that shelf up, +0.05 per "
-            "cell closer to a goal while carrying it, and -0.05 when a forward is "
-            "blocked. A missed load toggle is not charged. Closer pays only for a "
-            "new best distance, so circling a shelf does not pay again. A delivery is the warehouse "
-            "reward of 1. A successful step that does not get closer is not penalised. "
+            "closer to the shelf assigned to that robot, +0.20 for picking that shelf up, +0.05 per "
+            "cell closer to a goal while carrying it, and -0.05 when a forward or a "
+            "backward is blocked. A missed load toggle is not charged. Each cell farther from the "
+            "current target pays -0.05 when a closer cell was open. A step around a "
+            "blocked cell is not charged, and those cells are not paid back. A turn "
+            "that stays at the same distance pays 0. A second action that stays on "
+            "the same cell, a step back onto the cell just left, or a six-step pace "
+            "inside two cells, pays -0.05. "
+            "A delivery is the warehouse reward of 1, and the bonus does not add "
+            "that 1 again. "
             "The logged team reward and the evaluation score are the warehouse sum only."
         ),
         "observation": (
-            "71 warehouse values plus the offset to the nearest requested shelf. "
-            "After that shelf is picked up, the offset switches to the nearest goal. "
-            "The goal offset is zero before the pickup."
+            "71 warehouse values plus the offset to the shelf assigned to that robot. "
+            "A shelf another robot is carrying is excluded. The closer empty robot "
+            "keeps its nearest shelf, and the other empty robot is sent to the other "
+            "request. After that shelf is picked up, the offset switches to the nearest goal. "
+            "The goal offset is zero before the pickup. The last two numbers are the "
+            "first step of an open path to that target, around shelves and the other robot."
         ),
         "parameter_sharing": True,
         "representation": (
@@ -292,6 +358,10 @@ def _write_protocol(path, run_seed, settings, eval_episodes, score):
         "settings": settings.as_dict(),
         "eval_episodes": eval_episodes,
         "final_team_return_mean": None if score is None else score["team_return_mean"],
+        "trained_env_steps": int(settings.total_env_steps if trained_env_steps is None else trained_env_steps),
+        "extended": bool(extended),
+        "extended_team_return_mean": extended_return,
+        "elapsed_seconds": None if elapsed_seconds is None else round(float(elapsed_seconds), 3),
     }
     path.write_text(json.dumps(protocol, indent=2) + "\n", encoding="utf-8")
 
@@ -335,7 +405,12 @@ def _write_comparison(path, scores):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Train Q-learning on the shared warehouse.")
     parser.add_argument("--seed", type=int, default=None, help="One run id from SEEDS. Omit to run every seed.")
-    parser.add_argument("--steps", type=int, default=None, help="Environment steps per seed.")
+    parser.add_argument(
+        "--steps",
+        type=int,
+        default=None,
+        help="Environment steps per seed. The default comparison is 100,000 and continues to 200,000 when deliveries are still rising.",
+    )
     parser.add_argument("--eval-every", type=int, default=None, help="Score the greedy policy after this many steps.")
     parser.add_argument("--eval-episodes", type=int, default=EVAL_EPISODES)
     parser.add_argument("--epsilon-schedule", choices=EPSILON_SCHEDULES, default=None)

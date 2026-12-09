@@ -12,18 +12,25 @@ with mode:
         key="warehouse_request_mode",
         format_func={
             "Random": "Random (Before vs. After)",
-            "Shelf ID": "Single Shelf (Shelf ID)",
+            "Shelf ID": "Shelf request",
         }.__getitem__,
-        help="Choose a training comparison or follow one specific shelf.",
+        help="Choose a training comparison or request shelves by ID.",
         width="stretch",
     )
 with description:
     if request_mode == "Shelf ID":
-        st.markdown("**Follow one shelf**")
-        st.caption("Choose a shelf ID, request it, then press Play to watch the trained robots attempt the delivery.")
+        st.markdown("**Request shelves by ID**")
+        st.caption(
+            "The robots play that algorithm's best tuned policy. "
+            "Choose No to let the warehouse pick the shelves, or Yes to choose the robot and the shelf IDs. Then press Play."
+        )
     else:
         st.markdown("**Compare before and after training**")
-        st.caption("Choose an algorithm and press Play. Both teams start with the same robot positions and shelf requests.")
+        st.caption(
+            "The after-training panel plays that algorithm's best tuned policy: "
+            "the selected trial, and the training seed with the highest validation return. "
+            "Both panels use the tiny warehouse."
+        )
 
 if request_mode == "Shelf ID":
     show_shelf_request()

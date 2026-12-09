@@ -1,0 +1,290 @@
+{
+  "source_env": "rware-tiny-2ag-v2",
+  "layouts": [
+    {
+      "env_id": "rware-tiny-2ag-v2",
+      "registered": true,
+      "n_agents": 2,
+      "grid_rows": 11,
+      "grid_cols": 10,
+      "shelves": 32,
+      "request_queue_size": 2,
+      "max_steps": 500,
+      "observation_length": 71,
+      "actions": 6,
+      "same_observation": true,
+      "same_actions": true,
+      "same_robot_count": true
+    },
+    {
+      "env_id": "rware-medium-6ag-hard-v2",
+      "registered": true,
+      "n_agents": 6,
+      "grid_rows": 20,
+      "grid_cols": 16,
+      "shelves": 144,
+      "request_queue_size": 3,
+      "max_steps": 500,
+      "observation_length": 71,
+      "actions": 6,
+      "same_observation": true,
+      "same_actions": true,
+      "same_robot_count": false
+    }
+  ],
+  "transfer": [
+    {
+      "experiment": "transfer",
+      "algorithm": "Q-learning",
+      "env_id": "rware-medium-6ag-hard-v2",
+      "source": "tuned checkpoint",
+      "scored": true,
+      "checkpoint": "C:\\ml-warehouse\\results\\tuning\\qlearning\\trial_04\\seed_2\\qlearning.npz",
+      "trial": 4,
+      "run_seed": 2,
+      "tuned": {
+        "alpha": 0.1,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.0,
+        "epsilon_schedule": "glie"
+      },
+      "seeds": [
+        6000000,
+        6000001,
+        6000002,
+        6000003,
+        6000004
+      ],
+      "episodes": 5,
+      "deliveries_mean": 0.0,
+      "deliveries_std": 0.0,
+      "team_return_mean": 0.0,
+      "success_rate": 0.0,
+      "episode_deliveries": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "reason": "Weights from the selected tuned trial chose the actions. They were not updated. The wall mask uses this layout's grid. The toggle mask is left off, because it encodes the tiny highways. The tiny shelf guard is not applied. Robots 1 and 2 keep their trained identity. Robots 3 to 6 are given an all-zero identity, which the tiny run never used. The tables ignore identity and still share one action-value row per state."
+    },
+    {
+      "experiment": "transfer",
+      "algorithm": "SARSA",
+      "env_id": "rware-medium-6ag-hard-v2",
+      "source": "tuned checkpoint",
+      "scored": true,
+      "checkpoint": "C:\\ml-warehouse\\results\\tuning\\sarsa\\trial_04\\seed_1\\sarsa.npz",
+      "trial": 4,
+      "run_seed": 1,
+      "tuned": {
+        "alpha": 0.1,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.0,
+        "epsilon_schedule": "glie"
+      },
+      "seeds": [
+        6000000,
+        6000001,
+        6000002,
+        6000003,
+        6000004
+      ],
+      "episodes": 5,
+      "deliveries_mean": 0.4,
+      "deliveries_std": 0.5477225575051662,
+      "team_return_mean": 0.4,
+      "success_rate": 0.4,
+      "episode_deliveries": [
+        0,
+        1,
+        1,
+        0,
+        0
+      ],
+      "reason": "Weights from the selected tuned trial chose the actions. They were not updated. The wall mask uses this layout's grid. The toggle mask is left off, because it encodes the tiny highways. The tiny shelf guard is not applied. Robots 1 and 2 keep their trained identity. Robots 3 to 6 are given an all-zero identity, which the tiny run never used. The tables ignore identity and still share one action-value row per state."
+    },
+    {
+      "experiment": "transfer",
+      "algorithm": "REINFORCE",
+      "env_id": "rware-medium-6ag-hard-v2",
+      "source": "tuned checkpoint",
+      "scored": true,
+      "checkpoint": "C:\\ml-warehouse\\results\\tuning\\reinforce\\trial_02\\seed_0\\reinforce.pt",
+      "trial": 2,
+      "run_seed": 0,
+      "tuned": {
+        "learning_rate": 0.004,
+        "gamma": 0.99,
+        "entropy_coef_start": 0.03,
+        "entropy_coef_end": 0.001,
+        "hidden": [
+          128,
+          128
+        ],
+        "baseline_rate": 0.003,
+        "forward_bias": 2.0
+      },
+      "seeds": [
+        6000000,
+        6000001,
+        6000002,
+        6000003,
+        6000004
+      ],
+      "episodes": 5,
+      "deliveries_mean": 0.0,
+      "deliveries_std": 0.0,
+      "team_return_mean": 0.0,
+      "success_rate": 0.0,
+      "episode_deliveries": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "reason": "Weights from the selected tuned trial chose the actions. They were not updated. The wall mask uses this layout's grid. The toggle mask is left off, because it encodes the tiny highways. The tiny shelf guard is not applied. Robots 1 and 2 keep their trained identity. Robots 3 to 6 are given an all-zero identity, which the tiny run never used. The tables ignore identity and still share one action-value row per state."
+    },
+    {
+      "experiment": "transfer",
+      "algorithm": "PPO",
+      "env_id": "rware-medium-6ag-hard-v2",
+      "source": "tuned checkpoint",
+      "scored": true,
+      "checkpoint": "C:\\ml-warehouse\\results\\tuning\\ppo\\trial_04\\seed_2\\ppo.pt",
+      "trial": 4,
+      "run_seed": 2,
+      "tuned": {
+        "learning_rate": 0.0003,
+        "gamma": 0.99,
+        "rollout_steps": 500,
+        "minibatch_size": 125,
+        "epochs": 4,
+        "clip_eps": 0.2,
+        "entropy_coef_start": 0.02,
+        "entropy_coef_end": 0.001,
+        "forward_bias": 2.0
+      },
+      "seeds": [
+        6000000,
+        6000001,
+        6000002,
+        6000003,
+        6000004
+      ],
+      "episodes": 5,
+      "deliveries_mean": 0.0,
+      "deliveries_std": 0.0,
+      "team_return_mean": 0.0,
+      "success_rate": 0.0,
+      "episode_deliveries": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "reason": "Weights from the selected tuned trial chose the actions. They were not updated. The wall mask uses this layout's grid. The toggle mask is left off, because it encodes the tiny highways. The tiny shelf guard is not applied. Robots 1 and 2 keep their trained identity. Robots 3 to 6 are given an all-zero identity, which the tiny run never used. The tables ignore identity and still share one action-value row per state."
+    }
+  ],
+  "retrain": [
+    {
+      "experiment": "retrain",
+      "algorithm": "Q-learning",
+      "env_id": "rware-medium-6ag-hard-v2",
+      "scored": true,
+      "steps": 5000,
+      "training_deliveries": 0,
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\conditions\\retrain\\medium-6ag-hard\\qlearning\\qlearning.npz",
+      "trial": 4,
+      "run_seed": 2,
+      "tuned": {
+        "alpha": 0.1,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.0,
+        "epsilon_schedule": "glie"
+      },
+      "seeds": [
+        5000000,
+        5000001,
+        5000002,
+        5000003,
+        5000004
+      ],
+      "episodes": 5,
+      "deliveries_mean": 0.0,
+      "deliveries_std": 0.0,
+      "team_return_mean": 0.0,
+      "success_rate": 0.0,
+      "episode_deliveries": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "reason": "A new Q-learning table was trained for 5000 steps on rware-medium-6ag-hard-v2. It did not load the tiny weights. The step size and exploration are the selected trial 4. The update uses each robot's own warehouse reward and no stage bonus, so the score is the registered environment. The tiny shelf guard is not used. Greedy evaluation uses seeds 5000000 to 5000004, which were not the training episodes."
+    },
+    {
+      "experiment": "retrain",
+      "algorithm": "SARSA",
+      "env_id": "rware-medium-6ag-hard-v2",
+      "scored": true,
+      "steps": 5000,
+      "training_deliveries": 0,
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\conditions\\retrain\\medium-6ag-hard\\sarsa\\sarsa.npz",
+      "trial": 4,
+      "run_seed": 1,
+      "tuned": {
+        "alpha": 0.1,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.0,
+        "epsilon_schedule": "glie"
+      },
+      "seeds": [
+        5000000,
+        5000001,
+        5000002,
+        5000003,
+        5000004
+      ],
+      "episodes": 5,
+      "deliveries_mean": 0.0,
+      "deliveries_std": 0.0,
+      "team_return_mean": 0.0,
+      "success_rate": 0.0,
+      "episode_deliveries": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "reason": "A new SARSA table was trained for 5000 steps on rware-medium-6ag-hard-v2. It did not load the tiny weights. The step size and exploration are the selected trial 4. The update uses each robot's own warehouse reward and no stage bonus, so the score is the registered environment. The tiny shelf guard is not used. Greedy evaluation uses seeds 5000000 to 5000004, which were not the training episodes."
+    },
+    {
+      "experiment": "retrain",
+      "algorithm": "REINFORCE",
+      "env_id": "rware-medium-6ag-hard-v2",
+      "scored": false,
+      "reason": "REINFORCE is not retrained on this layout. Its network input ends with a two-robot identity and its training loop stores two reward columns. Training a wider network would be a new model, not a retrain of the saved one. The transfer row tests the saved weights."
+    },
+    {
+      "experiment": "retrain",
+      "algorithm": "PPO",
+      "env_id": "rware-medium-6ag-hard-v2",
+      "scored": false,
+      "reason": "PPO is not retrained on this layout. Its network input ends with a two-robot identity and its training loop stores two reward columns. Training a wider network would be a new model, not a retrain of the saved one. The transfer row tests the saved weights."
+    }
+  ],
+  "remarks": [
+    "rware-tiny-2ag-v2 has 2 robots on a grid of 11 rows by 10 columns, 32 shelves, and a request queue of 2. Each observation has 71 values.",
+    "rware-medium-6ag-hard-v2 has 6 robots on a grid of 20 rows by 16 columns, 144 shelves, and a request queue of 3. Each observation has 71 values."
+  ]
+}

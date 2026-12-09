@@ -7,7 +7,9 @@ Run from the project root:
 That trains seeds 0, 1, and 2 for 100,000 environment steps each, which is 200
 episodes of 500 steps. The greedy policy is scored every 10,000 steps on the
 held-out evaluation seeds. The number to compare with Q-learning, SARSA, and
-PPO is team_return_mean.
+PPO is team_return_mean. If that delivery mean is still higher at 100,000
+steps than at the previous check, training continues to 200,000. The
+comparison score stays the 100,000-step score.
 
 The files go to results/official/reinforce. That is where the app pages, the
 model selection, and the ensemble read the default 100,000-step run of every
@@ -15,6 +17,7 @@ algorithm. They have the same names and columns as the PPO files.
 """
 
 import argparse
+import time
 import csv
 import json
 import random
@@ -31,6 +34,7 @@ from environment.environment import check_contract, make_warehouse
 from shared.episode_debug import write_episode_debug
 from shared.evaluation import evaluate, format_score
 from shared.seeding import first_episode_seed, set_seed
+from shared.step_budget import extension_decision, write_extension
 from shared.task_features import DIAMETER
 from shared.training_utils import Episode, iterate_episode, run_episode
 
@@ -58,14 +62,18 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
     next_eval = settings.eval_every_steps
     last_eval_step = None
     score = None
+    comparison_score = None
+    extension_note = None
+    budget = settings.total_env_steps
+    started = time.perf_counter()
 
     try:
-        while steps < settings.total_env_steps:
+        while steps < budget:
             # REINFORCE learns from whole episodes, so collect complete ones.
             steps_before = steps
             episodes = []
-            while len(episodes) < settings.episodes_per_update and steps < settings.total_env_steps:
-                episode = _play_episode(env, agent, seed, settings.total_env_steps - steps)
+            while len(episodes) < settings.episodes_per_update and steps < budget:
+                episode = _play_episode(env, agent, seed, budget - steps)
                 episodes.append(episode)
                 steps += episode.length
                 seed += 1
@@ -75,7 +83,7 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
                         directory,
                         episode_index,
                         episode.transitions,
-                        keep_trace=episode_index == 1 or steps >= settings.total_env_steps,
+                        keep_trace=episode_index == 1 or steps >= budget,
                     )
 
             metrics = agent.update(episodes, env_steps=steps_before)
@@ -84,32 +92,71 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
             reached = steps_before
             for episode in episodes:
                 reached += episode.length
-                row = {"env_steps": reached, "seed": run_seed, "team_reward_sum": episode.team_return, **metrics}
+                shaping = sum(step.learning_reward - step.team_reward for step in episode.transitions)
+                row = {
+                    "env_steps": reached,
+                    "seed": run_seed,
+                    "team_reward_sum": episode.team_return,
+                    "shaping_sum": shaping,
+                    **metrics,
+                }
                 training_rows.append(row)
-                _print_update(row, settings.total_env_steps)
+                _print_update(row, budget)
 
             if settings.eval_every_steps > 0 and steps >= next_eval and eval_episodes > 0:
                 score = _evaluate(agent, eval_episodes, eval_seeds)
                 last_eval_step = steps
                 eval_rows.append(_eval_row(steps, score))
                 print(format_score(score), flush=True)
+                budget, decision = extension_decision(budget, steps, eval_rows, settings.total_env_steps)
+                if decision is not None and extension_note is None:
+                    comparison_score = score
+                    extension_note = decision
+                    if decision["extended"]:
+                        agent.save(directory / "reinforce.pt")
+                        print(
+                            f"saved the {settings.total_env_steps}-step comparison policy",
+                            flush=True,
+                        )
                 while next_eval <= steps:
                     next_eval += settings.eval_every_steps
     finally:
         env.close()
+    # The clock covers the learning loop, including any eval inside it.
+    # The final score below is recorded separately and is not training time.
+    elapsed = time.perf_counter() - started
 
-    agent.save(directory / "reinforce.pt")
+    extended = bool(extension_note and extension_note["extended"])
+    if extended:
+        agent.save(directory / "reinforce_extended.pt")
+        print(f"saved the {steps}-step policy", flush=True)
+    else:
+        agent.save(directory / "reinforce.pt")
     if eval_episodes > 0 and last_eval_step != steps:
         score = _evaluate(agent, eval_episodes, eval_seeds)
         eval_rows.append(_eval_row(steps, score))
         print(format_score(score), flush=True)
 
+    official = comparison_score if comparison_score is not None else score
     _write_csv(directory / "training_log.csv", training_rows)
     _write_csv(directory / "eval_log.csv", eval_rows)
-    _write_protocol(directory / "protocol.json", run_seed, settings, eval_episodes, score)
-    if score is not None:
-        _write_final_score(directory, score)
-    return score
+    write_extension(directory, extension_note, steps)
+    _write_protocol(
+        directory / "protocol.json",
+        run_seed,
+        settings,
+        eval_episodes,
+        official,
+        elapsed,
+        trained_env_steps=steps,
+        extended=extended,
+        extended_return=None if not extended or score is None else score["team_return_mean"],
+    )
+    if official is not None:
+        _write_final_score(directory, official)
+    if extended and score is not None:
+        _write_final_score(directory, score, "extended_summary.csv", "extended_episodes.csv")
+    return official
 
 
 def _play_episode(env, agent, seed, step_limit):
@@ -185,9 +232,9 @@ def _eval_row(steps, score):
     }
 
 
-def _write_final_score(directory, score):
-    summary_path = directory / "final_summary.csv"
-    episodes_path = directory / "final_episodes.csv"
+def _write_final_score(directory, score, summary_name="final_summary.csv", episodes_name="final_episodes.csv"):
+    summary_path = directory / summary_name
+    episodes_path = directory / episodes_name
     with summary_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["metric", "value"])
@@ -225,27 +272,43 @@ def _write_final_score(directory, score):
             writer.writerow(row)
 
 
-def _write_protocol(path, run_seed, settings, eval_episodes, score):
+def _write_protocol(
+    path,
+    run_seed,
+    settings,
+    eval_episodes,
+    score,
+    elapsed_seconds=None,
+    trained_env_steps=None,
+    extended=False,
+    extended_return=None,
+):
     protocol = {
         "algorithm": "REINFORCE",
         "run_seed": run_seed,
         "first_episode_seed": first_episode_seed(run_seed),
         "learning_signal": (
             "each robot's warehouse reward plus its own stage bonus from "
-            "shared.learning_reward: +0.05 per cell closer to a requested shelf, "
+            "shared.learning_reward: +0.05 per cell closer to the shelf assigned to that robot, "
             "+0.20 for picking that shelf up, +0.05 per cell closer to a goal while "
             "carrying it, +0.05 per cell closer to a free storage cell while carrying "
             "a shelf nobody is asking for, +0.20 for putting that shelf down there, "
             "-0.20 for picking up a shelf nobody asked for, and -0.05 when a forward "
-            "is blocked. Closer pays only for a new best distance. A delivery is the "
-            "warehouse reward of 1. The logged team reward and the evaluation score "
-            "are the warehouse sum only."
+            "or a backward is blocked. Each cell farther from the current target pays -0.05 when a "
+            "closer cell was open. A step around a blocked cell is not charged, and "
+            "those cells are not paid back. A turn that stays at the same distance "
+            "pays 0. A second action that stays on the same cell, a step back "
+            "onto the cell just left, or a six-step pace inside two cells, pays -0.05. "
+            "A delivery is the warehouse reward of 1, and the bonus does not add "
+            "that 1 again. The logged team reward and the "
+            "evaluation score are the warehouse sum only."
         ),
         "observation": (
-            "71 warehouse values plus the shared task offsets: to the nearest "
-            "requested shelf, to the nearest goal once that shelf is carried, and to "
+            "71 warehouse values plus the shared task offsets: to the shelf assigned "
+            "to that robot, to the nearest goal once that shelf is carried, and to "
             "the nearest free storage cell while the robot carries a shelf nobody is "
-            "asking for. REINFORCE multiplies the four offset numbers by "
+            "asking for. The last two numbers are the first step of an open path "
+            "to that target. REINFORCE multiplies the shelf, goal, and path offsets by "
             f"{settings.destination_scale:g} before the network, so one cell of error "
             f"has size {settings.destination_scale / DIAMETER:g}. Column and row are "
             f"multiplied by {settings.coordinate_scale:g}, and the requested-shelf "
@@ -254,14 +317,16 @@ def _write_protocol(path, run_seed, settings, eval_episodes, score):
         ),
         "parameter_sharing": True,
         "policy": (
-            "categorical policy over 5 actions, shared by both robots. The second "
+            "categorical policy over 6 actions, shared by both robots. The second "
             "hidden layer is a GRU, so the policy carries a memory through the episode. "
-            f"The FORWARD logit starts at {settings.forward_bias:g}. "
-            f"The entropy coefficient falls linearly from {settings.entropy_coef_start:g} "
-            f"to {settings.entropy_coef_end:g} across the step budget. "
-            "Greedy evaluation is argmax. Forward is removed from the distribution "
-            "when it would hit the map edge, the other robot, or a standing shelf "
-            "while this robot is carrying one."
+            f"The FORWARD logit starts at {settings.forward_bias:g} and is lowered to 0 "
+            "across the step budget. "
+            f"The entropy coefficient stays at {settings.entropy_coef_start:g} until "
+            "deliveries are common, then falls linearly to "
+            f"{settings.entropy_coef_end:g}. "
+            "Greedy evaluation is argmax. Forward and backward are removed when they "
+            "would hit the map edge, the other robot, or a standing shelf that is "
+            "not the assigned pickup. Toggle is removed unless it can pick up or put down."
         ),
         "baseline": (
             "switched off in this run, so each action is weighted by its plain return"
@@ -274,12 +339,17 @@ def _write_protocol(path, run_seed, settings, eval_episodes, score):
         "update": (
             f"One update per {settings.episodes_per_update} finished episode(s). Each action "
             "is weighted by its discounted return minus the baseline. The return is summed "
-            "to the end of the episode and nothing is bootstrapped. The episodes with the "
-            "most deliveries are replayed after each update."
+            "to the end of the episode and nothing is bootstrapped. Episodes that "
+            "delivered nothing do not move the action probabilities. Replay is off, "
+            "so each episode is used once."
         ),
         "settings": settings.as_dict(),
         "eval_episodes": eval_episodes,
         "final_team_return_mean": None if score is None else score["team_return_mean"],
+        "trained_env_steps": int(settings.total_env_steps if trained_env_steps is None else trained_env_steps),
+        "extended": bool(extended),
+        "extended_team_return_mean": extended_return,
+        "elapsed_seconds": None if elapsed_seconds is None else round(float(elapsed_seconds), 3),
     }
     path.write_text(json.dumps(protocol, indent=2) + "\n", encoding="utf-8")
 
@@ -323,7 +393,12 @@ def _write_comparison(path, scores):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Train REINFORCE on the shared warehouse.")
     parser.add_argument("--seed", type=int, default=None, help="One run id from SEEDS. Omit to run every seed.")
-    parser.add_argument("--steps", type=int, default=None, help="Environment steps per seed.")
+    parser.add_argument(
+        "--steps",
+        type=int,
+        default=None,
+        help="Environment steps per seed. The default comparison is 100,000 and continues to 200,000 when deliveries are still rising.",
+    )
     parser.add_argument("--eval-every", type=int, default=None, help="Score the greedy policy after this many steps.")
     parser.add_argument("--eval-episodes", type=int, default=EVAL_EPISODES)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)

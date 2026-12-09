@@ -5,6 +5,7 @@ import random
 import numpy as np
 
 from environment.config import (
+    BACKWARD,
     ENV_ID,
     EVAL_DETERMINISTIC,
     EVAL_EPISODES,
@@ -49,7 +50,7 @@ def evaluate(choose_actions, episodes=EVAL_EPISODES, seeds=None, on_episode_star
     do not train on them. The env is a new warehouse, so this does not reset an
     environment used for training. The compared number is team_return_mean.
     success_rate is the share of episodes with at least one delivery.
-    blocked_forward_rate is the share of forward actions that stay in place.
+    blocked_forward_rate is the share of forward or backward actions that stay in place.
 
     EVAL_DETERMINISTIC is true, so choose_actions must be greedy: argmax
     of Q, or argmax of the action logits. After reset, each episode seeds
@@ -120,9 +121,9 @@ def evaluate(choose_actions, episodes=EVAL_EPISODES, seeds=None, on_episode_star
 
 
 def _blocked_forward_rate(played):
-    """Share of forward actions that left that robot in the same cell.
+    """Share of forward or backward actions that left that robot in the same cell.
 
-    A blocked forward pays 0, the same as a step that does not deliver, so
+    A blocked translation pays 0, the same as a step that does not deliver, so
     the reward alone cannot show a wasted move. This rate is the navigation
     figure every algorithm reports from the same evaluation episodes.
     """
@@ -131,7 +132,7 @@ def _blocked_forward_rate(played):
     for episode in played:
         for step in episode.transitions:
             for robot, action in enumerate(step.actions):
-                if action != FORWARD:
+                if action not in (FORWARD, BACKWARD):
                     continue
                 attempts += 1
                 before = step.observations[robot]

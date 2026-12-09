@@ -1,1 +1,1 @@
-"""Learning algorithms for the shared warehouse. SARSA, REINFORCE, and PPO live here."""
+"""Learning algorithms for the shared warehouse. Q-learning, SARSA, REINFORCE, and PPO live here."""

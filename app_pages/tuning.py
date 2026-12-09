@@ -5,11 +5,12 @@ import pandas as pd
 import streamlit as st
 
 
-from analysis.tune import FINAL_EVAL_SEEDS, PROJECT_ROOT, VALIDATION_SEEDS, load_tuning
-from environment.config import SEEDS, TOTAL_ENV_STEPS
+from analysis.tune import FINAL_EVAL_SEEDS, PROJECT_ROOT, VALIDATION_SEEDS, load_tuning, tuned_winner
+from environment.config import SEEDS, TUNE_ENV_STEPS
 
 
-FOLDERS = ("results/tuning", "results/tuning_multiseed")
+FOLDERS = ("results/tuning",)
+ALGORITHM_ORDER = ("qlearning", "sarsa", "reinforce", "ppo")
 TRIAL_LABELS = {
     "trial": "Trial",
     "team_return_mean": "Average validation reward",
@@ -38,6 +39,7 @@ DETAIL_LABELS = {
     "minibatch_size": "Minibatch size",
     "epochs": "Epochs",
     "clip_eps": "Clip range",
+    "forward_bias": "Forward bias",
 }
 PERCENT_COLUMNS = ("Success rate", "Blocked forward rate")
 
@@ -84,6 +86,14 @@ def _workflow(report):
     trials.metric("Algorithms with saved trials", sum(bool(item["trials"]) for item in report), border=True)
     selected.metric("Selected configurations", sum(bool(item["best"]) for item in report), border=True)
     evaluated.metric("Final evaluations", f"{sum(bool(item['final']) for item in report)}/{len(report)}", border=True)
+    winner = tuned_winner(report)
+    if winner is not None:
+        final = winner["final"]
+        st.metric(
+            "Best tuned algorithm",
+            f"{winner['name']} · {float(final['team_return_mean']):.2f}",
+            border=True,
+        )
     st.markdown("**Progress by algorithm**")
     _table(pd.DataFrame([
         {
@@ -99,20 +109,40 @@ def _workflow(report):
             "1. **Train a baseline.** Start with the algorithm's default settings.\n"
             "2. **Try new settings.** Train each configuration on the same training seeds "
             "and compare its score on validation episodes.\n"
-            "3. **Select a configuration.** Prefer higher average validation reward. "
-            "Use lower reward variation to break ties, then prefer the earlier trial.\n"
-            "4. **Test the selected policies.** Evaluate the saved policies on a separate "
-            "set of episodes."
+            "3. **Select a configuration.** Keep the highest average validation reward "
+            "for that algorithm.\n"
+            "4. **Score the winning checkpoints.** Evaluate those saved policies on the "
+            "same held-out episodes as the default runs. This does not train again "
+            "and does not replace the default checkpoints.\n"
+            "5. **Choose one tuned result.** After all four algorithms have a held-out "
+            "score, keep the highest team return."
         )
     with st.expander("Training and evaluation seeds"):
-        st.write(f"Initial training budget: {TOTAL_ENV_STEPS:,} environment steps.")
-        st.write(f"Training seeds: {', '.join(map(str, SEEDS))}.")
         st.write(
-            f"The default search uses five validation episode seeds, starting at "
-            f"{VALIDATION_SEEDS[0]}. Final evaluation uses episode seeds "
-            f"{FINAL_EVAL_SEEDS[0]} to {FINAL_EVAL_SEEDS[-1]}."
+            f"Search budget: {TUNE_ENV_STEPS:,} environment steps per trial, "
+            "the same budget as the default runs."
         )
-        st.caption("Trial 0 uses the default settings. Later trials change one setting at a time.")
+        st.write(
+            "The winning checkpoints are the tuned models. Scoring them on the "
+            "held-out episodes does not start another training run."
+        )
+        st.write(f"Training seeds: {', '.join(map(str, SEEDS))}.")
+        validation_seeds = ", ".join(str(seed) for seed in VALIDATION_SEEDS)
+        final_seeds = ", ".join(str(seed) for seed in FINAL_EVAL_SEEDS)
+        st.write(
+            f"Validation uses {len(VALIDATION_SEEDS)} episodes. "
+            f"Every trial is scored on the same seeds: {validation_seeds}."
+        )
+        st.write(f"Final evaluation uses these episode seeds: {final_seeds}.")
+        st.caption(
+            "Trial 0 is that algorithm's saved default. "
+            "Q-learning and SARSA change one setting on each later trial. "
+            "REINFORCE keeps forward bias at 2 on every trial, and each later trial changes one other setting. "
+            "PPO trial 0 keeps forward bias at 0. Trials 1 to 5 set it to 2, "
+            "and trials 2 to 5 each change one other setting as well. "
+            "The warehouse simulation plays the training seed inside the selected trial "
+            "with the highest validation return."
+        )
 
 
 
@@ -163,8 +193,9 @@ def _trials(report, folder):
 def _final_evaluation(report, folder):
     st.subheader("How did the selected settings perform on new episodes?")
     st.caption(
-        f"These evaluations use {len(FINAL_EVAL_SEEDS)} held-out episode seeds for "
-        "each training seed. The search uses separate validation episodes."
+        f"These evaluations reuse the winning {TUNE_ENV_STEPS:,}-step checkpoints on "
+        f"{len(FINAL_EVAL_SEEDS)} held-out episode seeds, the same seeds as the default runs. "
+        "The search uses separate validation episodes, and the default checkpoints stay in place."
     )
     finished = [item for item in report if item["final"]]
     if finished:
@@ -172,16 +203,26 @@ def _final_evaluation(report, folder):
             "A score of 0.00 is a saved test result. Check Success rate in the seed table "
             "to see whether any test episodes had a delivery."
         )
+        winner = tuned_winner(report)
         scores = pd.DataFrame([
             {
                 "Algorithm": item["name"],
                 "Selected trial": int(item["final"]["trial"]),
                 "Average test reward": float(item["final"]["team_return_mean"]),
                 "Reward standard deviation": float(item["final"]["team_return_std"]),
+                "Chosen": "Best" if winner is not None and item["key"] == winner["key"] else "",
             }
             for item in finished
         ])
         _table(scores)
+        if winner is None:
+            st.caption("The best tuned algorithm is chosen after all four held-out scores are saved.")
+        else:
+            final = winner["final"]
+            st.caption(
+                f"{winner['name']} is the best tuned result, "
+                f"with team return {float(final['team_return_mean']):.2f}."
+            )
         for item in finished:
             final = item["final"]
             with st.expander(f"{item['name']} · Scores by training seed"):
@@ -224,8 +265,11 @@ with st.container(border=True):
     st.markdown("**Find better training settings for the warehouse robots**")
     st.write(
         "A hyperparameter is a setting chosen before training, such as the learning rate. "
-        "This page shows which settings were tried, which were selected, and how "
-        "the selected policies performed on separate test episodes."
+        "This page shows the 6 trials for Q-learning, SARSA, REINFORCE, and PPO. "
+        "Each winner is the highest average validation reward. "
+        "The warehouse simulation plays that winner's best training seed. "
+        "After every winner is scored on the shared held-out episodes, the highest "
+        "team return is the tuned result. The default runs stay on the results page."
     )
 
 
@@ -242,7 +286,10 @@ with refresh_col:
         _tuning.clear()
 
 
-report = _tuning(folder)
+report = sorted(
+    _tuning(folder),
+    key=lambda item: ALGORITHM_ORDER.index(item["key"]) if item["key"] in ALGORITHM_ORDER else len(ALGORITHM_ORDER),
+)
 section = st.segmented_control(
     "What would you like to see?",
     ["Workflow", "Trials", "Final evaluation"],

@@ -7,9 +7,14 @@ import them instead of hard-coding a different warehouse.
 
 ENV_ID = "rware-tiny-2ag-v2"
 
+# The simulation page and the training runs use this warehouse.
+SIMULATOR_WAREHOUSES = (
+    {"id": ENV_ID, "label": "Tiny · 2 robots"},
+)
+
 N_AGENTS = 2
 OBS_SIZE = 71
-N_ACTIONS = 5
+N_ACTIONS = 6
 
 # rware-tiny-2ag-v2 grid. Rows are grid_size[0], columns are grid_size[1]:
 # (column_height + 1) * shelf_rows + 2, (2 + 1) * shelf_columns + 1
@@ -23,10 +28,18 @@ MAX_STEPS = 500
 # Same integers as rware.warehouse.Action.
 NOOP = 0
 FORWARD = 1
-LEFT = 2
-RIGHT = 3
-TOGGLE_LOAD = 4
-ACTION_NAMES = ("No-op", "Forward", "Left", "Right", "Toggle load")
+BACKWARD = 2
+LEFT = 3
+RIGHT = 4
+TOGGLE_LOAD = 5
+ACTION_NAMES = (
+    "No Operation",
+    "Forward",
+    "Backward",
+    "Turn Left",
+    "Turn Right",
+    "Toggle Load",
+)
 
 # RewardType.INDIVIDUAL: the delivering robot receives 1, the other receives 0.
 DELIVERY_REWARD = 1.0
@@ -41,8 +54,16 @@ EVAL_SEED_START = 10_000_000
 EVAL_SEEDS = tuple(range(EVAL_SEED_START, EVAL_SEED_START + EVAL_EPISODES))
 EVAL_DETERMINISTIC = True
 
+# Hyperparameter search. Each trial uses the same budget as a default run,
+# so the winning checkpoints are the tuned models and do not need a second training.
+TUNE_ENV_STEPS = 100_000
+
 # Compare algorithms by environment steps, on the same run ids.
 TOTAL_ENV_STEPS = 100_000
+# A comparison run continues to this budget when the greedy delivery mean
+# is still higher at TOTAL_ENV_STEPS than at the previous check. The
+# comparison score stays the score taken at TOTAL_ENV_STEPS.
+EXTENDED_ENV_STEPS = 200_000
 EVAL_EVERY_STEPS = 10_000
 SEEDS = (0, 1, 2)
 
@@ -52,4 +73,10 @@ TRAIN_SEED_STRIDE = 100_000
 # One network shape and one learning signal for every algorithm.
 HIDDEN = (128, 128)
 PARAM_SHARING = True
-LEARNING_SIGNAL = "team"
+
+# What the four algorithms train on. Each robot receives its own warehouse
+# reward plus its own stage bonus. The logged team reward and evaluate()
+# still use the warehouse sum only. The agents refuse to start if this
+# value changes, because none of them has a second reward path.
+LEARNING_SIGNAL = "individual"
+

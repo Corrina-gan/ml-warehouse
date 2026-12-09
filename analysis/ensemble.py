@@ -127,10 +127,8 @@ def load_members(run_seed, results):
 
 
 def _member_path(results, run_seed, folder, filename):
-    # The vote uses the retrained policy when results/final_runs has it.
-    # Otherwise it uses the initial default-setting run in results/official.
+    # The vote uses the default-setting run. Tuned checkpoints stay separate.
     candidates = [
-        results / "final_runs" / folder / f"seed_{run_seed}" / filename,
         results / "official" / folder / f"seed_{run_seed}" / filename,
     ]
     for path in candidates:

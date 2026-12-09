@@ -33,14 +33,9 @@ page = st.navigation(
             icon=":material/checklist:",
         ),
         st.Page(
-            "app_pages/tuning.py",
-            title="Hyperparameter search",
-            icon=":material/tune:",
-        ),
-        st.Page(
-            "app_pages/shared.py",
-            title="Shared setup",
-            icon=":material/account_tree:",
+            "app_pages/reliability.py",
+            title="Reliability checks",
+            icon=":material/fact_check:",
         ),
     ],
     position="sidebar",

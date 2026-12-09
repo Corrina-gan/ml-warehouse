@@ -1,0 +1,58 @@
+{
+  "algorithm": "Q-learning",
+  "key": "qlearning",
+  "max_rounds": 3,
+  "rounds_trained": 2,
+  "steps_per_round": 5000,
+  "source": "tuned settings",
+  "run_seed": 2,
+  "validation_seeds": [
+    2000000,
+    2000001,
+    2000002
+  ],
+  "stop": "no improvement over the best validation mean",
+  "best_round": 0,
+  "best_checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\qlearning\\best\\qlearning.npz",
+  "rounds": [
+    {
+      "trial": 4,
+      "tuned": {
+        "alpha": 0.1,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.0,
+        "epsilon_schedule": "glie"
+      },
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\qlearning\\round_00\\seed_2\\qlearning.npz",
+      "team_return_mean": 0.0,
+      "deliveries_mean": 0.0,
+      "success_rate": 0.0,
+      "blocked_forward_rate": 0.0,
+      "round": 0,
+      "problems": [
+        "no_delivery"
+      ]
+    },
+    {
+      "trial": 1,
+      "tuned": {
+        "alpha": 0.05,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.05,
+        "epsilon_schedule": "decaying"
+      },
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\qlearning\\round_01\\seed_2\\qlearning.npz",
+      "team_return_mean": 0.0,
+      "deliveries_mean": 0.0,
+      "success_rate": 0.0,
+      "blocked_forward_rate": 0.0,
+      "round": 1,
+      "problems": [
+        "no_delivery"
+      ]
+    }
+  ],
+  "remark": "Q-learning trained 2 rounds of 5000 steps, with a cap of 3. The best validation mean is 0.00 from round 0 (trial 4). The loop stopped because: no improvement over the best validation mean."
+}

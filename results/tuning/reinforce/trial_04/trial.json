@@ -1,0 +1,90 @@
+{
+  "trial": 4,
+  "algorithm": "REINFORCE",
+  "steps": 100000,
+  "run_seeds": [
+    0,
+    1,
+    2
+  ],
+  "validation_seeds": [
+    2000000,
+    2000001,
+    2000002,
+    2000003,
+    2000004
+  ],
+  "tuned": {
+    "learning_rate": 0.002,
+    "gamma": 0.99,
+    "entropy_coef_start": 0.03,
+    "entropy_coef_end": 0.005,
+    "hidden": [
+      128,
+      128
+    ],
+    "baseline_rate": 0.003,
+    "forward_bias": 2.0
+  },
+  "per_seed": [
+    {
+      "seed": 0,
+      "training_reward_sum": 102.0,
+      "training_deliveries": 91,
+      "team_return_mean": 0.0,
+      "team_return_std": 0.0,
+      "success_rate": 0.0,
+      "deliveries_mean": 0.0,
+      "blocked_forward_rate": 0.0,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    },
+    {
+      "seed": 1,
+      "training_reward_sum": 62.0,
+      "training_deliveries": 59,
+      "team_return_mean": 0.0,
+      "team_return_std": 0.0,
+      "success_rate": 0.0,
+      "deliveries_mean": 0.0,
+      "blocked_forward_rate": 0.00022301516503122213,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    },
+    {
+      "seed": 2,
+      "training_reward_sum": 89.0,
+      "training_deliveries": 80,
+      "team_return_mean": 0.0,
+      "team_return_std": 0.0,
+      "success_rate": 0.0,
+      "deliveries_mean": 0.0,
+      "blocked_forward_rate": 0.0,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    }
+  ],
+  "team_return_mean": 0.0,
+  "team_return_std": 0.0,
+  "success_rate": 0.0,
+  "deliveries_mean": 0.0,
+  "blocked_forward_rate": 7.433838834374072e-05,
+  "training_reward_sum": 253.0,
+  "training_deliveries": 230,
+  "complete": true
+}

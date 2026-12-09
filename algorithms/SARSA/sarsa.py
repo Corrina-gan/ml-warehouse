@@ -18,10 +18,11 @@ limit, and is_true_terminal stays false there, so the last step still
 bootstraps from the action epsilon-greedy would take. That action is not
 executed, because the episode is over.
 
-Both robots write the shared table. The reward in the backup is the team
-reward, the sum of the two robot rewards. A delivery pays 1 to the robot
-on the goal and 0 to the other, and the sum gives both rows the same
-learning signal.
+Both robots write the shared table. Each backup uses that robot's own
+learning reward: its warehouse reward plus its own stage bonus. A delivery
+pays 1 to the robot on the goal and 0 to the other. The logged team reward
+is the sum of those warehouse rewards, and the update does not train on
+that sum.
 """
 
 from pathlib import Path
@@ -30,7 +31,35 @@ import numpy as np
 
 from algorithms.SARSA.config import SARSASettings, scheduled_epsilon
 from algorithms.SARSA.state import STATE_FIELDS, state_key
-from environment.config import LEARNING_SIGNAL, N_ACTIONS, N_AGENTS, PARAM_SHARING
+from environment.config import (
+    BACKWARD,
+    FORWARD,
+    GRID_COLS,
+    GRID_ROWS,
+    LEARNING_SIGNAL,
+    LEFT,
+    N_ACTIONS,
+    N_AGENTS,
+    NOOP,
+    OBS_SIZE,
+    PARAM_SHARING,
+    RIGHT,
+)
+from shared.action_mask import legal_action_ids
+
+# Task numbers after the warehouse observation: shelf, goal, then the open path.
+# A gap smaller than one repeat penalty is not a real preference for waiting.
+_SHELF_DX = OBS_SIZE
+_SHELF_DY = OBS_SIZE + 1
+_GOAL_DX = OBS_SIZE + 2
+_GOAL_DY = OBS_SIZE + 3
+_PATH_DX = OBS_SIZE + 5
+_PATH_DY = OBS_SIZE + 6
+_PATH_MARGIN = 0.05
+# Clockwise headings: up, right, down, left. Right is one step along this list.
+_CLOCKWISE = (0, 3, 1, 2)
+# These actions leave the robot on the same cell.
+_STAY = (NOOP, LEFT, RIGHT)
 
 
 def sarsa_target(reward, next_q, gamma, terminal):
@@ -60,11 +89,19 @@ class QTable:
             return self.initial_q
         return float(row[action])
 
-    def max_value(self, state):
+    def max_value(self, state, legal=None):
+        """Largest Q in this row. legal limits the max to actions that can be taken."""
         row = self.rows.get(state)
+        if legal is None:
+            if row is None:
+                return self.initial_q
+            return float(row.max())
+        allowed = np.asarray(tuple(legal), dtype=np.int64)
+        if allowed.size < 1:
+            raise ValueError("max_value needs at least one legal action")
         if row is None:
             return self.initial_q
-        return float(row.max())
+        return float(row[allowed].max())
 
     def update(self, state, action, target, alpha):
         """Apply one tabular step. Returns the TD error target - Q(s, a)."""
@@ -77,19 +114,27 @@ class QTable:
         row[action] += float(alpha) * td_error
         return td_error
 
-    def greedy_action(self, state, rng, deterministic):
+    def greedy_action(self, state, rng, deterministic, legal=None):
         """An action whose Q is maximal.
 
         Training breaks ties at random, so equal values do not collapse
         onto action 0. Evaluation breaks ties by the lowest action id,
-        which keeps the greedy policy repeatable.
+        which keeps the greedy policy repeatable. legal drops actions the
+        warehouse would reject, so the argmax is still this table's policy.
         """
+        if legal is None:
+            allowed = np.arange(self.n_actions, dtype=np.int64)
+        else:
+            allowed = np.asarray(tuple(legal), dtype=np.int64)
+        if allowed.size < 1:
+            raise ValueError("greedy_action needs at least one legal action")
         row = self.rows.get(state)
         if row is None:
             if deterministic:
-                return 0
-            return int(rng.integers(0, self.n_actions))
-        best = np.flatnonzero(row == row.max())
+                return int(allowed[0])
+            return int(rng.choice(allowed))
+        values = row[allowed]
+        best = allowed[np.flatnonzero(values == values.max())]
         if deterministic or len(best) == 1:
             return int(best[0])
         return int(rng.choice(best))
@@ -101,25 +146,44 @@ class SARSAAgent:
     def __init__(self, settings=None, seed=0):
         if not PARAM_SHARING:
             raise ValueError("this SARSA agent uses one shared table for both robots")
-        if LEARNING_SIGNAL != "team":
-            raise ValueError(f"SARSA is wired for the team reward, got {LEARNING_SIGNAL!r}")
+        if LEARNING_SIGNAL != "individual":
+            raise ValueError(
+                f"SARSA trains on each robot's own learning reward, got {LEARNING_SIGNAL!r}"
+            )
 
         self.settings = SARSASettings() if settings is None else settings
         self.q = QTable(N_ACTIONS, self.settings.initial_q)
         self.rng = np.random.default_rng(int(seed))
         self.completed_episodes = 0
         self.epsilon = scheduled_epsilon(self.settings, 0)
+        self._recent_turn = [(None, None) for _ in range(N_AGENTS)]
 
-    def choose_actions(self, observations):
+    def choose_actions(self, observations, rows=GRID_ROWS, cols=GRID_COLS, mask_toggle=True):
         """Epsilon-greedy action for each robot. Training calls this."""
-        return tuple(self._epsilon_greedy(state_key(observation)) for observation in observations)
-
-    def act_greedy(self, observations):
-        """Argmax of Q for each robot. evaluate() requires this policy."""
         return tuple(
-            self.q.greedy_action(state_key(observation), self.rng, deterministic=True)
+            self._epsilon_greedy(state_key(observation), observation, rows, cols, mask_toggle)
             for observation in observations
         )
+
+    def act_greedy(self, observations, rows=GRID_ROWS, cols=GRID_COLS, mask_toggle=True):
+        """Argmax of Q for each robot. evaluate() requires this policy.
+
+        A wait or a turn that faces away from the shelf or the goal is replaced
+        while the Q gap is within one repeat penalty. A second wait or turn on
+        the same cell takes a forward or a backward instead. The saved table
+        is not changed.
+        """
+        chosen = []
+        for robot, observation in enumerate(observations):
+            legal = legal_action_ids(observation, rows, cols, mask_toggle)
+            action = self.q.greedy_action(
+                state_key(observation),
+                self.rng,
+                deterministic=True,
+                legal=legal,
+            )
+            chosen.append(self._stop_spin(robot, observation, action, legal))
+        return tuple(chosen)
 
     def backup(self, observations, actions, reward, next_observations=None, next_actions=None):
         """SARSA backup. Pass the next state and the chosen next action.
@@ -177,17 +241,48 @@ class SARSAAgent:
         values = data["values"]
         if keys.shape[0] != values.shape[0]:
             raise ValueError("saved SARSA keys and values have different lengths")
+        if values.ndim != 2 or values.shape[1] != self.q.n_actions:
+            raise ValueError(
+                f"saved SARSA rows have width {getattr(values, 'shape', None)}, expected {self.q.n_actions} actions"
+            )
         for key, row in zip(keys, values):
             state = tuple(int(part) for part in key)
             self.q.rows[state] = np.asarray(row, dtype=np.float64).copy()
         self.epsilon = float(data["epsilon"])
         self.completed_episodes = int(data["completed_episodes"])
+        self._recent_turn = [(None, None) for _ in range(N_AGENTS)]
         return self
 
-    def _epsilon_greedy(self, state):
+    def _stop_spin(self, robot, observation, action, legal):
+        """Leave a cell once two turns in a row have not moved the robot."""
+        if not hasattr(self, "_recent_turn"):
+            self._recent_turn = []
+        while len(self._recent_turn) <= robot:
+            self._recent_turn.append((None, None))
+        aligned = _follow_open_path(self.q, observation, action, legal)
+        obs = np.asarray(observation, dtype=np.float64).reshape(-1)
+        position = (int(obs[0]), int(obs[1]))
+        previous = self._recent_turn[robot]
+        corrected = aligned
+        if previous[0] is not None:
+            previous_position, previous_action = previous
+            jumped = abs(position[0] - previous_position[0]) + abs(position[1] - previous_position[1]) > 1
+            same_cell = position == previous_position
+            if (
+                not jumped
+                and same_cell
+                and aligned in _STAY
+                and previous_action in _STAY
+            ):
+                corrected = _leave_cell(self.q, observation, aligned, legal)
+        self._recent_turn[robot] = (position, corrected)
+        return corrected
+
+    def _epsilon_greedy(self, state, observation, rows, cols, mask_toggle):
+        legal = legal_action_ids(observation, rows, cols, mask_toggle)
         if float(self.rng.random()) < self.epsilon:
-            return int(self.rng.integers(0, N_ACTIONS))
-        return self.q.greedy_action(state, self.rng, deterministic=False)
+            return int(self.rng.choice(legal))
+        return self.q.greedy_action(state, self.rng, deterministic=False, legal=legal)
 
     def _backup_each(self, observations, actions, reward, terminal, next_observations=None, next_actions=None):
         if len(observations) != N_AGENTS or len(actions) != N_AGENTS:
@@ -211,8 +306,92 @@ class SARSAAgent:
         return tuple(errors)
 
 
+def _follow_open_path(table, observation, action, legal):
+    """Use the open path, or the shelf or goal, when a wait or turn faces away.
+
+    The learned gap on that loop is smaller than one repeat penalty, so the
+    wait is not kept. An action the table prefers by more than that stays.
+    A backward the table already chose is left alone.
+    """
+    obs = np.asarray(observation, dtype=np.float64).reshape(-1)
+    desired = _desired_heading(obs)
+    if desired is None:
+        return int(action)
+    direction = int(np.argmax(obs[3:7]))
+    toward = _turn_toward(direction, desired)
+    allowed = {int(item) for item in legal}
+    if toward is None or toward not in allowed or int(toward) == int(action):
+        return int(action)
+    if toward == FORWARD and action not in _STAY:
+        return int(action)
+    if toward in (LEFT, RIGHT) and action not in _STAY:
+        return int(action)
+    state = state_key(observation)
+    if table.get(state, action) - table.get(state, toward) <= _PATH_MARGIN:
+        return int(toward)
+    return int(action)
+
+
+def _leave_cell(table, observation, action, legal):
+    """Take a close forward or backward. A repeated wait may also turn."""
+    allowed = {int(item) for item in legal}
+    state = state_key(observation)
+    for candidate in (FORWARD, BACKWARD):
+        if candidate in allowed and _close(table, state, action, candidate):
+            return candidate
+    if int(action) in (LEFT, RIGHT):
+        other = LEFT if int(action) == RIGHT else RIGHT
+        if other in allowed and _close(table, state, action, other):
+            return other
+    elif int(action) == NOOP:
+        turns = [turn for turn in (LEFT, RIGHT) if turn in allowed and _close(table, state, action, turn)]
+        if turns:
+            return max(turns, key=lambda turn: table.get(state, turn))
+    return int(action)
+
+
+def _close(table, state, action, candidate):
+    return table.get(state, action) - table.get(state, candidate) <= _PATH_MARGIN
+
+
+def _desired_heading(observation):
+    """Direction of the open path. The shelf, then the goal, fill in a zero path."""
+    obs = np.asarray(observation, dtype=np.float64).reshape(-1)
+    if obs.shape[0] <= _PATH_DY:
+        return None
+    for dx, dy in ((_PATH_DX, _PATH_DY), (_SHELF_DX, _SHELF_DY), (_GOAL_DX, _GOAL_DY)):
+        desired = _heading(float(obs[dx]), float(obs[dy]))
+        if desired is not None:
+            return desired
+    return None
+
+
+def _heading(dx, dy):
+    """Direction id of one open-path step. None when the step is zero."""
+    if abs(dx) <= 1e-6 and abs(dy) <= 1e-6:
+        return None
+    if abs(dx) >= abs(dy):
+        return 3 if dx > 0 else 2
+    return 1 if dy > 0 else 0
+
+
+def _turn_toward(direction, desired):
+    """Forward when already aligned, otherwise the single turn that faces the path.
+
+    Two turns are equally far, so this returns None and the table keeps its choice.
+    """
+    steps = (_CLOCKWISE.index(desired) - _CLOCKWISE.index(direction)) % 4
+    if steps == 0:
+        return FORWARD
+    if steps == 1:
+        return RIGHT
+    if steps == 3:
+        return LEFT
+    return None
+
+
 def _robot_reward(reward, robot):
-    """Scalar team reward, or the entry that belongs to this robot."""
+    """Per-robot reward, or one scalar applied to every robot."""
     if isinstance(reward, (int, float)):
         return float(reward)
     return float(reward[robot])

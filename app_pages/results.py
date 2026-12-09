@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from app_pages.results_data import MOVING_AVERAGE, build_report, judgments
-from environment.config import ENV_ID, EVAL_EPISODES, EVAL_SEEDS, SEEDS, TOTAL_ENV_STEPS
+from environment.config import ENV_ID, TOTAL_ENV_STEPS
 
 CHART_ORDER = ["Q-learning", "SARSA", "REINFORCE", "PPO", "Random"]
 CHART_COLORS = {
@@ -24,12 +24,12 @@ findings = judgments(report)
 with st.container(border=True):
     st.markdown("**How well did the trained robots deliver shelves?**")
     st.write(
-        "Start with the overview to see which algorithm earned the most reward "
-        "and how often each team completed a delivery."
+        "Start with the overview to see the full results for every algorithm, "
+        "including deliveries, reward, success rate, and training time."
     )
     st.caption(
-        f"Each trained algorithm had {TOTAL_ENV_STEPS:,} training steps per run. "
-        "All algorithms were tested using the same evaluation seeds."
+        f"Each score is that algorithm's best tuned checkpoint after {TOTAL_ENV_STEPS:,} training steps. "
+        "All four use the same validation episodes."
     )
 
 
@@ -42,7 +42,7 @@ def _training_section(runs):
     )
     if not curves:
         st.info(
-            "No official run has a training log yet. Reward, the moving average, and the "
+            "No tuned checkpoint has a training log yet. Reward, the moving average, and the "
             "policy and value losses appear here when a 100,000-step log is saved.",
             icon=":material/info:",
         )
@@ -87,8 +87,8 @@ def _training_section(runs):
         )
         st.altair_chart((raw + average).properties(height=280), width="stretch")
         st.caption(
-            f"Each point is the mean team reward across seeds {', '.join(str(seed) for seed in SEEDS)}. "
-            f"The line is a {MOVING_AVERAGE}-rollout moving average of that mean. "
+            "Each point is the team reward of that algorithm's best tuned checkpoint. "
+            f"The line is a {MOVING_AVERAGE}-rollout moving average. "
             + _reward_caption(curves)
         )
 
@@ -115,16 +115,14 @@ def _training_section(runs):
                         color=CHART_COLORS[series["Algorithm"].iloc[0]] if single else "Algorithm",
                         height=260,
                     )
-            st.caption(
-                f"Policy loss and value loss are the mean across seeds {', '.join(str(seed) for seed in SEEDS)}."
-            )
+            st.caption("Policy loss and value loss are from each algorithm's best tuned checkpoint.")
 
 
 def _metrics_section(runs, random_floor):
     st.subheader("Compare results after training")
     st.caption(
-        "Higher is better in both charts. Random shows what happens when the "
-        "robots choose actions at random on the same evaluation seeds."
+        "Higher is better in both charts. Random is the untrained policy on the held-out "
+        "evaluation seeds. The trained bars use each algorithm's validation episodes."
     )
 
     scored = _scored_frame(runs, random_floor)
@@ -161,65 +159,74 @@ def _more_metrics(runs, random_floor):
         st.info("No evaluation results are available yet.")
         return
 
-    episodes = _episode_frame(runs, random_floor)
-    left, right = st.columns(2)
-    with left:
-        with st.container(border=True):
-            st.markdown("**Average training time**")
-            timed = scored.dropna(subset=["Training minutes"])
-            if timed.empty:
-                st.info(
-                    "None of the official result files record wall-clock training time, "
-                    "so this chart has no bars.",
-                    icon=":material/schedule:",
-                )
-            else:
-                st.altair_chart(
-                    _bar(timed, "Training minutes", "Minutes", None, ".1f"),
-                    width="stretch",
-                )
-
-    with right:
-        with st.container(border=True):
-            st.markdown("**Reward distribution**")
-            if episodes.empty:
-                st.info("No evaluation episodes are saved yet.", icon=":material/info:")
-            else:
-                present = [name for name in CHART_ORDER if name in set(episodes["Algorithm"])]
-                returns = episodes["Team return"].astype(float)
-                top = max(1.0, float(returns.max()))
-                chart = (
-                    alt.Chart(episodes)
-                    .mark_boxplot(extent="min-max", size=36)
-                    .encode(
-                        x=alt.X("Algorithm:N", sort=present, title=None),
-                        y=alt.Y(
-                            "Team return:Q",
-                            title="Episode team return",
-                            scale=alt.Scale(domain=[0, top]),
-                        ),
-                        color=alt.Color(
-                            "Algorithm:N",
-                            sort=present,
-                            scale=_color_scale(present),
-                            legend=None,
-                        ),
-                    )
-                    .properties(height=280)
-                )
-                st.altair_chart(chart, width="stretch")
-
-            st.caption(
-                "Each box summarizes one algorithm's test runs. The middle line "
-                "shows the median, and the whiskers show the lowest and highest rewards."
+    with st.container(border=True):
+        st.markdown("**Training time by algorithm**")
+        st.caption("Lower training time means less computational time is required.")
+        timed = scored.dropna(subset=["Training minutes"])
+        if timed.empty:
+            st.info(
+                "None of the tuned result files record wall-clock training time, "
+                "so this chart has no bars.",
+                icon=":material/schedule:",
             )
+        else:
+            st.altair_chart(_time_chart(timed), width="stretch")
+            finding = _time_finding(runs)
+            if finding:
+                st.markdown(f"**Key finding:** {finding}")
+
+    spread = _spread_frame(runs)
+    with st.container(border=True):
+        st.markdown("**Reward distribution**")
+        st.caption(
+            "Each bar is the average team reward of the best checkpoint. "
+            "The whiskers show one standard deviation above and below that average."
+        )
+        if spread.empty:
+            st.info("No evaluation episodes are saved yet.", icon=":material/info:")
+        else:
+            st.altair_chart(_spread_chart(spread), width="stretch")
 
 
-def _comparison_section(report, runs):
+def _seed_section(runs):
+    st.subheader("Performance across training seeds")
+    if not runs:
+        st.info("No completed runs are available yet.")
+        return
+    trials = ", ".join(f"{item['name']} trial {item['trial']}" for item in runs)
+    st.caption(
+        f"The selected trials are {trials}. "
+        "Each trial was trained on seeds 0, 1, and 2. "
+        "The charts use the seed with the highest average reward. "
+        "The other seeds are listed so one strong run is not the only result on the page."
+    )
+    rows = []
+    for item in runs:
+        for row in item.get("seed_rows") or []:
+            rows.append(
+                {
+                    "Algorithm": row["Algorithm"],
+                    "Training seed": int(row["Training seed"]),
+                    "In the charts": "Yes" if row["Best checkpoint"] else "No",
+                    "Average reward": f"{float(row['Mean team return']):.2f}",
+                    "Success rate": f"{float(row['Success rate']):.0%}",
+                    "Reward SD": f"{float(row['Reward std']):.2f}",
+                    "Training time": _time_text(row["Training seconds"]),
+                }
+            )
+    if not rows:
+        st.info("No per-seed scores are saved yet.")
+        return
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height="content")
+
+
+def _results_table(report):
     st.subheader("Full results table")
     st.caption(
-        "Use this table for exact scores. Return std shows how much reward varies "
-        "between test runs. A dash means the value is unavailable or does not apply."
+        "Average deliveries and average environment reward are means over the validation "
+        "episodes. Success rate is the share of those episodes with at least one delivery. "
+        "Reward std is the standard deviation of each algorithm's training-seed averages. "
+        "A dash means the value is unavailable."
     )
     rows = []
     for item in report["algorithms"]:
@@ -227,73 +234,56 @@ def _comparison_section(report, runs):
             rows.append(
                 {
                     "Algorithm": item["name"],
-                    "Result": "100,000-step run",
-                    "Mean team return": f"{item['mean_return']:.2f}",
+                    "Average deliveries": f"{item['mean_deliveries']:.2f}",
+                    "Average environment reward": f"{item['mean_return']:.2f}",
                     "Success rate": f"{item['success_rate']:.0%}",
-                    "Return std": f"{item['return_std']:.2f}",
-                    "Training time": _time_text(item["train_seconds"]),
-                }
-            )
-        elif item["status"] == "missing":
-            rows.append(
-                {
-                    "Algorithm": item["name"],
-                    "Result": "No saved run",
-                    "Mean team return": "—",
-                    "Success rate": "—",
-                    "Return std": "—",
-                    "Training time": "—",
+                    "Reward std across seeds": _seed_spread_text(item),
+                    "Training time": _time_text(
+                        item["train_seconds"], item.get("train_time_estimated", False)
+                    ),
                 }
             )
         else:
-            rows.append(
-                {
-                    "Algorithm": item["name"],
-                    "Result": item["reason"],
-                    "Mean team return": "—",
-                    "Success rate": "—",
-                    "Return std": "—",
-                    "Training time": "—",
-                }
-            )
-    random_floor = report["random"]
+            rows.append(_blank_score_row(item["name"]))
+    random_floor = report.get("random")
     if random_floor is not None:
         rows.append(
             {
                 "Algorithm": "Random",
-                "Result": "Untrained floor, same evaluation seeds",
-                "Mean team return": f"{random_floor['mean_return']:.2f}",
+                "Average deliveries": f"{random_floor['mean_deliveries']:.2f}",
+                "Average environment reward": f"{random_floor['mean_return']:.2f}",
                 "Success rate": f"{random_floor['success_rate']:.0%}",
-                "Return std": f"{random_floor['return_std']:.2f}",
+                "Reward std across seeds": "—",
                 "Training time": "—",
             }
         )
+    if not rows:
+        st.info("No evaluation results are available yet.")
+        return
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
-    seed_rows = [row for item in runs for row in item["seed_rows"]]
-    if seed_rows:
-        with st.expander("Per-seed evaluation scores"):
-            detail = pd.DataFrame(seed_rows)
-            detail["Success rate"] = detail["Success rate"].map(lambda value: f"{value:.0%}")
-            detail["Mean team return"] = detail["Mean team return"].map(lambda value: f"{value:.2f}")
-            st.dataframe(detail, hide_index=True, width="stretch")
+
+def _conclusion_section(findings):
+    st.subheader("Overall conclusion")
+    st.write(findings["conclusion"])
 
 
 def _evaluation_section(findings):
     st.subheader("What do the results show?")
-    with st.container(horizontal=True):
-        _finding("Highest-performing saved result", findings["best_name"], findings["best_detail"])
-        _finding("Most consistent algorithm", findings["consistent_name"], findings["consistent_detail"])
-        _finding("Fastest training algorithm", findings["fastest_name"], findings["fastest_detail"])
-    with st.expander("Read the overall conclusion"):
-        st.write(findings["conclusion"])
-
-
-def _finding(label, name, detail):
-    with st.container(border=True):
-        st.caption(label)
-        st.markdown(f"**{name}**")
-        st.caption(detail)
+    st.caption("Each card uses that algorithm's best training seed.")
+    cards = [
+        ("Best-performing model", findings["best_name"], findings["best_detail"]),
+        ("Highest success rate", findings["success_name"], findings["success_detail"]),
+        ("Fastest training", findings["fastest_name"], findings["fastest_detail"]),
+        ("Lowest reward variation", findings["consistent_name"], findings["consistent_detail"]),
+    ]
+    for start in (0, 2):
+        columns = st.columns(2, border=True)
+        for column, (label, value, detail) in zip(columns, cards[start : start + 2]):
+            with column:
+                st.caption(label)
+                st.markdown(f"## {value}")
+                st.caption(detail)
 
 
 def _scored_frame(runs, random_floor):
@@ -321,28 +311,163 @@ def _scored_frame(runs, random_floor):
     return pd.DataFrame(rows)
 
 
-def _episode_frame(runs, random_floor):
-    frames = []
+def _spread_frame(runs):
+    rows = []
     for item in runs:
-        played = item["episodes"][
-            ["algorithm", "seed", "team_return"]
-        ].rename(
-            columns={
-                "algorithm": "Algorithm",
-                "seed": "Evaluation seed",
-                "team_return": "Team return",
+        mean = float(item["mean_return"])
+        std = float(item["return_std"])
+        rows.append(
+            {
+                "Algorithm": item["name"],
+                "Mean": mean,
+                "Std": std,
+                "Low": mean - std,
+                "High": mean + std,
             }
         )
-        frames.append(played)
-    if random_floor is not None:
-        played = random_floor["episodes"][["seed", "team_return"]].rename(
-            columns={"seed": "Evaluation seed", "team_return": "Team return"}
+    return pd.DataFrame(rows)
+
+
+def _spread_chart(frame):
+    present = [name for name in CHART_ORDER if name in set(frame["Algorithm"])]
+    peak = max(float(frame["High"].max()), float(frame["Mean"].max()), 1.0)
+    y_scale = alt.Scale(domain=[0, peak * 1.22], nice=False)
+    x = alt.X("Algorithm:N", sort=present, title=None)
+    bars = (
+        alt.Chart(frame)
+        .mark_bar(size=52)
+        .encode(
+            x=x,
+            y=alt.Y("Mean:Q", title=None, scale=y_scale),
+            color=alt.Color(
+                "Algorithm:N",
+                sort=present,
+                scale=_color_scale(present),
+                legend=None,
+            ),
+            tooltip=[
+                alt.Tooltip("Algorithm:N", title="Algorithm"),
+                alt.Tooltip("Mean:Q", title="Average reward", format=".2f"),
+                alt.Tooltip("Std:Q", title="Standard deviation", format=".2f"),
+            ],
         )
-        played["Algorithm"] = "Random"
-        frames.append(played)
-    if not frames:
-        return pd.DataFrame(columns=["Algorithm", "Evaluation seed", "Team return"])
-    return pd.concat(frames, ignore_index=True)
+    )
+    rules = (
+        alt.Chart(frame)
+        .mark_rule(color="#2B2B2B", strokeWidth=2)
+        .encode(
+            x=x,
+            y=alt.Y("Low:Q", title=None, scale=y_scale),
+            y2="High:Q",
+        )
+    )
+    caps = (
+        alt.Chart(frame)
+        .transform_fold(["Low", "High"], as_=["End", "Value"])
+        .mark_tick(color="#2B2B2B", thickness=2, size=18, orient="horizontal")
+        .encode(
+            x=x,
+            y=alt.Y("Value:Q", title=None, scale=y_scale),
+        )
+    )
+    labels = (
+        alt.Chart(frame)
+        .mark_text(dy=-14, fontWeight="bold", fontSize=13, clip=False)
+        .encode(
+            x=x,
+            y=alt.Y("High:Q", title=None, scale=y_scale),
+            text=alt.Text("Mean:Q", format=".2f"),
+            color=alt.value("#1A1A1A"),
+        )
+    )
+    return alt.layer(bars, rules, caps, labels).properties(height=320)
+
+
+def _time_chart(frame):
+    present = [name for name in CHART_ORDER if name in set(frame["Algorithm"])]
+    order = present
+    peak = float(frame["Training minutes"].max())
+    shown = frame.copy()
+    shown["Track"] = peak
+    shown["Start"] = 0.0
+    shown["Label"] = shown["Training minutes"].map(lambda value: f"{value:.1f} min")
+    y = alt.Y(
+        "Algorithm:N",
+        sort=order,
+        title=None,
+        axis=None,
+        scale=alt.Scale(paddingInner=0.55, paddingOuter=0.45),
+    )
+    x_scale = alt.Scale(domain=[0, peak], nice=False)
+    track = (
+        alt.Chart(shown)
+        .mark_bar(color="#E6E8EB", size=18, cornerRadiusEnd=6)
+        .encode(y=y, x=alt.X("Track:Q", title=None, scale=x_scale, axis=None))
+    )
+    bars = (
+        alt.Chart(shown)
+        .mark_bar(size=18, cornerRadiusEnd=6)
+        .encode(
+            y=y,
+            x=alt.X("Training minutes:Q", title=None, scale=x_scale, axis=None),
+            color=alt.Color(
+                "Algorithm:N",
+                sort=present,
+                scale=_color_scale(present),
+                legend=None,
+            ),
+            tooltip=[
+                alt.Tooltip("Algorithm:N", title="Algorithm"),
+                alt.Tooltip("Training minutes:Q", title="Training time (minutes)", format=".1f"),
+            ],
+        )
+    )
+    names = (
+        alt.Chart(shown)
+        .mark_text(align="left", baseline="bottom", dy=-10, fontSize=14, fontWeight="bold", clip=False)
+        .encode(
+            y=y,
+            x=alt.X("Start:Q", title=None, scale=x_scale, axis=None),
+            text="Algorithm:N",
+            color=alt.value("#1A1A1A"),
+        )
+    )
+    times = (
+        alt.Chart(shown)
+        .mark_text(align="right", baseline="bottom", dy=-10, fontSize=14, fontWeight="bold", clip=False)
+        .encode(
+            y=y,
+            x=alt.X("Track:Q", title=None, scale=x_scale, axis=None),
+            text="Label:N",
+            color=alt.value("#1A1A1A"),
+        )
+    )
+    return (
+        alt.layer(track, bars, names, times)
+        .properties(height=72 * max(len(present), 1))
+    )
+
+
+def _time_finding(runs):
+    timed = [item for item in runs if item["train_seconds"] is not None]
+    if not timed:
+        return None
+    fastest_value = min(item["train_seconds"] for item in timed)
+    fastest = [item["name"] for item in timed if item["train_seconds"] == fastest_value]
+    best_value = max(item["mean_return"] for item in runs)
+    best = [item["name"] for item in runs if item["mean_return"] == best_value]
+    fast_verb = "requires" if len(fastest) == 1 else "require"
+    if set(fastest) == set(best):
+        return (
+            f"{_names(fastest)} {fast_verb} the shortest training time "
+            "and also has the highest average reward."
+        )
+    best_verb = "requires" if len(best) == 1 else "require"
+    achieve = "achieves" if len(best) == 1 else "achieve"
+    return (
+        f"{_names(fastest)} {fast_verb} the shortest training time, while "
+        f"{_names(best)} {best_verb} more training time but {achieve} better delivery performance."
+    )
 
 
 def _bar(frame, column, title, top, text_format, axis_format=None):
@@ -438,10 +563,31 @@ def _reward_caption(runs):
     return " ".join(part + "." for part in parts)
 
 
-def _time_text(seconds):
+def _seed_spread_text(item):
+    means = [float(row["Mean team return"]) for row in item.get("seed_rows") or []]
+    if len(means) < 2:
+        return "—"
+    return f"{float(pd.Series(means).std(ddof=1)):.2f}"
+
+
+def _blank_score_row(name):
+    return {
+        "Algorithm": name,
+        "Average deliveries": "—",
+        "Average environment reward": "—",
+        "Success rate": "—",
+        "Reward std across seeds": "—",
+        "Training time": "—",
+    }
+
+
+def _time_text(seconds, estimated=False):
     if seconds is None:
         return "—"
-    return f"{seconds / 60:.1f} min"
+    text = f"{seconds / 60:.1f} min"
+    if estimated:
+        return f"{text} (estimated)"
+    return text
 
 
 def _names(names):
@@ -460,9 +606,12 @@ if missing:
         icon=":material/info:",
     )
 
+if st.session_state.get("results_view") not in {"Overview", "Training progress"}:
+    st.session_state["results_view"] = "Overview"
+
 section = st.segmented_control(
     "Results view",
-    ["Overview", "Training progress", "Detailed results"],
+    ["Overview", "Training progress"],
     default="Overview",
     required=True,
     key="results_view",
@@ -471,28 +620,30 @@ section = st.segmented_control(
 
 if section == "Overview":
     _evaluation_section(findings)
+    _results_table(report)
     _metrics_section(official, report["random"])
-elif section == "Training progress":
-    _training_section(official)
-else:
-    _comparison_section(report, official)
     _more_metrics(official, report["random"])
+    _seed_section(official)
+    _conclusion_section(findings)
+else:
+    _training_section(official)
 
 with st.expander("How the algorithms were compared"):
     st.write(
-        f"All results use {ENV_ID}. Each trained algorithm gets "
-        f"{TOTAL_ENV_STEPS:,} environment steps per run. Training seeds are "
-        f"{', '.join(str(seed) for seed in SEEDS)}."
+        f"All results use {ENV_ID}. Each algorithm shows its best tuned checkpoint, "
+        f"trained for {TOTAL_ENV_STEPS:,} environment steps."
     )
-    st.write(
-        f"The trained robots choose their best-scoring actions during evaluation. "
-        f"The protocol uses {EVAL_EPISODES} evaluation episodes "
-        f"(seeds {EVAL_SEEDS[0]} to {EVAL_SEEDS[-1]}). "
-        "Team return adds both robots' reward points within a run."
-    )
+    if official:
+        listed = ", ".join(
+            f"{item['name']} trial {item['trial']} seed {item['run_seed']}" for item in official
+        )
+        seeds = official[0]["eval_seeds"]
+        st.write(
+            f"The checkpoints are {listed}. "
+            f"Each one is scored on validation seeds {seeds[0]} to {seeds[-1]}. "
+            "Team return adds both robots' warehouse reward within an episode."
+        )
     st.caption(
-        "The comparison uses saved results from results/official. "
-        "When a retrained policy with selected settings is available in "
-        "results/final_runs, it replaces that algorithm's default run. "
-        "The 1,000,000-step PPO run is additional evidence outside this comparison."
+        "This is the same checkpoint the warehouse simulation plays for that algorithm. "
+        "The default runs remain in results/official and are not shown in this comparison."
     )

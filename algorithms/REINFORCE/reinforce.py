@@ -8,25 +8,28 @@ end of the 500-step episode, and no value estimate stands in for reward that
 has not arrived. Q-learning, SARSA, and PPO all bootstrap.
 
 One policy is shared by both robots. Each robot learns from its own
-transition.learning_rewards, the warehouse reward plus the stage bonus in
-shared.learning_reward. That is the same reward Q-learning, SARSA, and PPO
-train on, and this agent has no setting that changes it. It also sees the
-same observation, and shared.action_mask closes the same blocked forward
-moves. The saved evaluation score counts deliveries only.
+learning reward: its warehouse reward plus its own stage bonus. A delivery
+pays 1 to the robot on the goal and 0 to the other. The logged team reward
+is the sum of those warehouse rewards, and the update does not train on
+that sum. It also sees the same observation, and shared.action_mask closes
+the same blocked forward moves, the same blocked backward moves, and a
+toggle that cannot pick up or put down. The saved evaluation score counts
+deliveries only.
 
 The textbook update alone learns too slowly for 200 episodes, so this agent
 adds five things:
 
 1. Forward start. The policy begins with a preference for walking forward
    (settings.forward_bias), so it covers the warehouse and meets the shared
-   rewards from the first episode.
+   rewards from the first episode. That head-start is lowered to zero across
+   the step budget. Left in place, it stayed near 2 and the greedy action
+   kept walking forward after the returns had asked for a turn.
 2. Baseline. A value network predicts the return of a state. The update uses
    return minus prediction, which is far less noisy than the return alone.
    The baseline is fitted to the returns themselves, so it bootstraps nothing.
 3. Entropy bonus. It keeps the policy trying different actions early on, and
    fades so the policy is decisive when it is scored greedily.
-4. Replay. The episodes with the most deliveries are kept and learned from
-   again after every update.
+4. Replay is switched off. The official baseline learns each episode once.
 5. Memory. The policy network keeps a memory vector between steps, see
    policy.py.
 """
@@ -40,15 +43,37 @@ import torch
 from torch.distributions import Categorical
 
 from algorithms.REINFORCE.config import REINFORCESettings
-from algorithms.REINFORCE.policy import Baseline, Policy
-from environment.config import FORWARD, MAX_STEPS, N_ACTIONS, NOOP, PARAM_SHARING
-from shared.action_mask import blocked_forward, mask_forward_logits
+from algorithms.REINFORCE.policy import Baseline, FeedforwardPolicy, Policy
+from environment.config import (
+    BACKWARD,
+    FORWARD,
+    LEARNING_SIGNAL,
+    MAX_STEPS,
+    N_ACTIONS,
+    NOOP,
+    PARAM_SHARING,
+    TOGGLE_LOAD,
+)
+from shared.action_mask import (
+    blocked_backward,
+    blocked_forward,
+    mask_backward_logits,
+    mask_forward_logits,
+    mask_toggle_logits,
+    useless_toggle,
+)
 from shared.observation import (
     INPUT_DIM,
     batch_network_input,
     network_input,
     scale_destination_offsets,
 )
+
+# Below this share of recent episodes, the entropy bonus stays at its start
+# value. A no-delivery episode never moves the action probabilities: after
+# normalisation it has the same weight as a delivery, and that walk took over
+# the greedy action.
+_DELIVERY_RATE = 0.4
 
 
 def discounted_returns(rewards, gamma):
@@ -76,6 +101,8 @@ class EpisodeData:
     features: torch.Tensor  # (robots, steps, INPUT_DIM), scaled for the networks
     actions: torch.Tensor  # (robots, steps)
     blocked: torch.Tensor  # (robots, steps), True where the shared mask closed FORWARD
+    blocked_back: torch.Tensor  # (robots, steps), True where the shared mask closed BACKWARD
+    toggle_closed: torch.Tensor  # (robots, steps), True where toggle cannot succeed
     returns: torch.Tensor  # (robots, steps), return of each robot's learning reward
     changed: torch.Tensor  # (robots, steps), 1 where the action changed that robot's state
     deliveries: float  # shelves the team really delivered in the episode
@@ -93,6 +120,10 @@ class REINFORCEAgent:
     def __init__(self, settings=None):
         if not PARAM_SHARING:
             raise ValueError("this REINFORCE agent uses one shared network for both robots")
+        if LEARNING_SIGNAL != "individual":
+            raise ValueError(
+                f"REINFORCE trains on each robot's own learning reward, got {LEARNING_SIGNAL!r}"
+            )
 
         self.settings = REINFORCESettings() if settings is None else settings
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -110,6 +141,9 @@ class REINFORCEAgent:
             eps=self.settings.adam_eps,
         )
         self.replay = []
+        # Share of recent episodes that delivered. Until this is common, the
+        # policy learns only from episodes that delivered.
+        self._delivery_rate = 0.0
         self.reset_episode()
 
     def reset_episode(self, _observations=None):
@@ -144,37 +178,67 @@ class REINFORCEAgent:
             raise ValueError("REINFORCE needs at least one finished episode")
         settings = self.settings
         batch = [self._prepare(episode) for episode in episodes]
-        features = torch.cat([data.features for data in batch])
-        actions = torch.cat([data.actions for data in batch])
-        blocked = torch.cat([data.blocked for data in batch])
-        returns = torch.cat([data.returns for data in batch])
+        all_features = torch.cat([data.features for data in batch])
+        all_returns = torch.cat([data.returns for data in batch])
+        delivered = [data for data in batch if data.deliveries > 0]
+        self._delivery_rate = 0.9 * self._delivery_rate + 0.1 * float(bool(delivered))
+        searching = self._delivery_rate < _DELIVERY_RATE
 
         # Large steps and a strong entropy bonus early, small steps and a weak
         # one late. The learning rate follows half a cosine down to a tenth.
+        # While deliveries are still rare the bonus stays at the start value,
+        # so the search does not collapse onto walking forward.
         progress = self._progress(env_steps)
         learning_rate = settings.learning_rate * (0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * progress)))
         for group in self.policy_optimizer.param_groups:
             group["lr"] = learning_rate
-        entropy_coef = self.entropy_coefficient(env_steps)
+        entropy_coef = (
+            float(settings.entropy_coef_start) if searching else self.entropy_coefficient(env_steps)
+        )
+        # The forward head-start is a search prior, not a learned preference.
+        # Hold it at the value these episodes were sampled with, then lower it
+        # for the next episode. Otherwise it stays near 2 and greedy argmax
+        # never takes the turn that reached the shelf.
+        collected_bias = float(self.policy.policy.bias[FORWARD].detach())
 
-        # Advantage: how much better the episode went from here than expected.
-        advantages = self._advantages(features, returns)
-        if float(returns.std()) > 1e-6:
-            # Same scale in every batch. A batch with no reward at all is left
-            # as it is, because rescaling would turn baseline error into a signal.
-            advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
-
-        # The REINFORCE step: raise the log-probability of each action in
-        # proportion to its advantage.
         self.policy.train()
-        distribution = self._distribution(features, blocked)
-        policy_loss = -(distribution.log_prob(actions) * advantages).mean()
-        entropy = distribution.entropy().mean()
-        self._step(self.policy_optimizer, self.policy, policy_loss - entropy_coef * entropy)
+        if delivered:
+            features = torch.cat([data.features for data in delivered])
+            actions = torch.cat([data.actions for data in delivered])
+            blocked = torch.cat([data.blocked for data in delivered])
+            blocked_back = torch.cat([data.blocked_back for data in delivered])
+            toggle_closed = torch.cat([data.toggle_closed for data in delivered])
+            returns = torch.cat([data.returns for data in delivered])
+            # Advantage: how much better the episode went from here than expected.
+            advantages = self._advantages(features, returns)
+            if float(returns.std()) > 1e-6:
+                # Same scale in every batch. A batch with no reward at all is left
+                # as it is, because rescaling would turn baseline error into a signal.
+                advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+            distribution = self._distribution(features, blocked, blocked_back, toggle_closed)
+            # Raise the log-probability of each action in proportion to its advantage.
+            policy_loss = -(distribution.log_prob(actions) * advantages).mean()
+            entropy = distribution.entropy().mean()
+            self._step(self.policy_optimizer, self.policy, policy_loss - entropy_coef * entropy)
+        else:
+            blocked = torch.cat([data.blocked for data in batch])
+            blocked_back = torch.cat([data.blocked_back for data in batch])
+            toggle_closed = torch.cat([data.toggle_closed for data in batch])
+            distribution = self._distribution(all_features, blocked, blocked_back, toggle_closed)
+            policy_loss = torch.zeros((), device=self.device)
+            entropy = distribution.entropy().mean()
+            # No optimizer step. The entropy term would still move every logit
+            # toward uniform, which is a probability update on a failed episode.
+        self._hold_forward_bias(collected_bias)
 
-        baseline_loss = self._fit_baseline(features, returns)
-        self._remember(batch)
-        self._replay(entropy_coef)
+        baseline_loss = self._fit_baseline(all_features, all_returns)
+        if self.settings.replay_updates > 0 and self.settings.replay_size > 0:
+            self._remember(batch)
+            self._replay(entropy_coef, collected_bias)
+        consumed = sum(int(data.actions.shape[1]) for data in batch)
+        self._hold_forward_bias(
+            float(settings.forward_bias) * (1.0 - self._progress(env_steps + consumed))
+        )
 
         return {
             "policy_loss": float(policy_loss.item()),
@@ -190,10 +254,17 @@ class REINFORCEAgent:
             raise ValueError("total_env_steps must be positive")
         return min(max(float(env_steps), 0.0), total) / total
 
-    def _step_logits(self, observations):
-        """Logits for this step, (N_AGENTS, N_ACTIONS), with a blocked forward closed.
+    def _hold_forward_bias(self, value):
+        """Put the forward head-start back. The optimizer does not keep it."""
+        with torch.no_grad():
+            self.policy.policy.bias[FORWARD] = float(value)
 
-        Advances the memory by one step, so it is called once per environment step.
+    def _step_logits(self, observations):
+        """Logits for this step, (N_AGENTS, N_ACTIONS), with closed moves removed.
+
+        A blocked forward, a blocked backward, and a toggle that cannot pick up
+        or put down are removed. Advances the memory by one step, so it is
+        called once per environment step.
         """
         raw = network_input(observations)
         # A robot moves at most one cell per step, and an episode has
@@ -207,12 +278,16 @@ class REINFORCEAgent:
         self._position = position
         self._steps += 1
         blocked = torch.as_tensor(blocked_forward(raw), device=self.device)
+        blocked_back = torch.as_tensor(blocked_backward(raw), device=self.device)
+        toggle_closed = torch.as_tensor(useless_toggle(raw), device=self.device)
         self.policy.eval()
         with torch.no_grad():
             # Each robot is a sequence of one step, continued from its memory.
             step = torch.as_tensor(self._scaled(raw), device=self.device).unsqueeze(1)
             logits, self._memory = self.policy(step, self._memory)
-        return mask_forward_logits(logits.squeeze(1), blocked)
+        logits = mask_forward_logits(logits.squeeze(1), blocked)
+        logits = mask_backward_logits(logits, blocked_back)
+        return mask_toggle_logits(logits, toggle_closed)
 
     def _scaled(self, features):
         """The network input: the shared observation with the three input scales applied."""
@@ -235,11 +310,17 @@ class REINFORCEAgent:
         # The shared learning reward. This agent has no setting that changes it.
         rewards = np.asarray([step.learning_rewards for step in transitions], dtype=np.float32)
 
-        # Where the shared mask closed FORWARD. The update has to use the same
-        # closed action the policy saw when it chose.
+        # Where the shared mask closed a move. The update has to use the same
+        # closed actions the policy saw when it chose.
         blocked = blocked_forward(features)
+        blocked_back = blocked_backward(features)
+        toggle_closed = useless_toggle(features)
         if (blocked & (actions == FORWARD)).any():
             raise ValueError("the episode contains a forward move the shared mask had closed")
+        if (blocked_back & (actions == BACKWARD)).any():
+            raise ValueError("the episode contains a backward move the shared mask had closed")
+        if (toggle_closed & (actions == TOGGLE_LOAD)).any():
+            raise ValueError("the episode contains a toggle the shared mask had closed")
         # Position, load, facing and highway flag are the first eight values.
         changed = (np.abs(next_features[..., :8] - features[..., :8]) > 0.5).any(axis=-1) & (actions != NOOP)
 
@@ -250,14 +331,19 @@ class REINFORCEAgent:
             features=by_robot(self._scaled(features)),
             actions=by_robot(actions),
             blocked=by_robot(blocked),
+            blocked_back=by_robot(blocked_back),
+            toggle_closed=by_robot(toggle_closed),
             returns=by_robot(discounted_returns(rewards, self.settings.gamma)),
             changed=by_robot(changed.astype(np.float32)),
             deliveries=float(delivery_rewards.sum()),
         )
 
-    def _distribution(self, features, blocked):
+    def _distribution(self, features, blocked, blocked_back, toggle_closed):
         logits, _memory = self.policy(features)
-        masked = mask_forward_logits(logits.reshape(-1, N_ACTIONS), blocked.reshape(-1))
+        flat = logits.reshape(-1, N_ACTIONS)
+        masked = mask_forward_logits(flat, blocked.reshape(-1))
+        masked = mask_backward_logits(masked, blocked_back.reshape(-1))
+        masked = mask_toggle_logits(masked, toggle_closed.reshape(-1))
         return Categorical(logits=masked.reshape(logits.shape))
 
     def _advantages(self, features, returns):
@@ -304,10 +390,11 @@ class REINFORCEAgent:
             self.replay.sort(key=lambda data: data.deliveries)
             self.replay = self.replay[len(self.replay) - self.settings.replay_size :]
 
-    def _replay(self, entropy_coef):
+    def _replay(self, entropy_coef, forward_logit):
         """Learn again from stored episodes, where they went better than expected."""
         settings = self.settings
         for _update in range(settings.replay_updates):
+            self._hold_forward_bias(forward_logit)
             if not self.replay or settings.replay_episodes < 1:
                 return
             # Episodes with more deliveries are drawn more often.
@@ -318,16 +405,19 @@ class REINFORCEAgent:
             features = torch.cat([data.features for data in chosen])
             actions = torch.cat([data.actions for data in chosen])
             blocked = torch.cat([data.blocked for data in chosen])
+            blocked_back = torch.cat([data.blocked_back for data in chosen])
+            toggle_closed = torch.cat([data.toggle_closed for data in chosen])
             returns = torch.cat([data.returns for data in chosen])
             changed = torch.cat([data.changed for data in chosen])
             # Only steps that went better than expected, and only actions
             # that changed something, are imitated.
             weights = self._advantages(features, returns).clamp(min=0.0) * changed
             self.policy.train()
-            distribution = self._distribution(features, blocked)
+            distribution = self._distribution(features, blocked, blocked_back, toggle_closed)
             imitation = -(distribution.log_prob(actions) * weights).sum() / (weights > 1e-8).sum().clamp(min=1)
             loss = settings.replay_coef * imitation - 0.5 * entropy_coef * distribution.entropy().mean()
             self._step(self.policy_optimizer, self.policy, loss)
+            self._hold_forward_bias(forward_logit)
 
     def save(self, path):
         path = Path(path)
@@ -348,8 +438,17 @@ class REINFORCEAgent:
         return checkpoint
 
     def _load_weights(self, checkpoint):
-        self.policy.load_state_dict(checkpoint["policy"])
-        self.baseline.load_state_dict(checkpoint["baseline"])
+        state = checkpoint["policy"]
+        # Saved comparison runs use the feedforward trunk. New runs use the GRU.
+        if any(key.startswith("trunk.") for key in state) and not any(
+            key.startswith("memory.") for key in state
+        ):
+            self.policy = FeedforwardPolicy(self.settings.hidden).to(self.device)
+        self.policy.load_state_dict(state)
+        baseline = checkpoint["baseline"]
+        # Older runs stored one scalar baseline. Later runs store the value network.
+        if isinstance(baseline, dict):
+            self.baseline.load_state_dict(baseline)
         self.reset_episode()
 
 

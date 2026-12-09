@@ -21,7 +21,9 @@ bootstraps from the max over the next state.
 The table and the compact state key are the ones SARSA uses. The two
 algorithms differ in the action the target reads. Both robots write the
 shared table. Each backup uses that robot's own learning reward: its
-warehouse reward plus its own stage bonus.
+warehouse reward plus its own stage bonus. A delivery pays 1 to the robot
+on the goal and 0 to the other. The logged team reward is the sum of those
+warehouse rewards, and the update does not train on that sum.
 """
 
 from pathlib import Path
@@ -31,7 +33,8 @@ import numpy as np
 from algorithms.QLEARNING.config import QLearningSettings, scheduled_epsilon
 from algorithms.SARSA.sarsa import QTable
 from algorithms.SARSA.state import STATE_FIELDS, state_key
-from environment.config import LEARNING_SIGNAL, N_ACTIONS, N_AGENTS, PARAM_SHARING
+from environment.config import GRID_COLS, GRID_ROWS, LEARNING_SIGNAL, N_ACTIONS, N_AGENTS, PARAM_SHARING
+from shared.action_mask import legal_action_ids
 
 
 def q_learning_target(reward, next_max_q, gamma, terminal):
@@ -48,8 +51,10 @@ class QLearningAgent:
     def __init__(self, settings=None, seed=0):
         if not PARAM_SHARING:
             raise ValueError("this Q-learning agent uses one shared table for both robots")
-        if LEARNING_SIGNAL != "team":
-            raise ValueError(f"Q-learning is wired for the team reward, got {LEARNING_SIGNAL!r}")
+        if LEARNING_SIGNAL != "individual":
+            raise ValueError(
+                f"Q-learning trains on each robot's own learning reward, got {LEARNING_SIGNAL!r}"
+            )
 
         self.settings = QLearningSettings() if settings is None else settings
         self.q = QTable(N_ACTIONS, self.settings.initial_q)
@@ -57,14 +62,22 @@ class QLearningAgent:
         self.completed_episodes = 0
         self.epsilon = scheduled_epsilon(self.settings, 0)
 
-    def choose_actions(self, observations):
+    def choose_actions(self, observations, rows=GRID_ROWS, cols=GRID_COLS, mask_toggle=True):
         """Epsilon-greedy action for each robot. Training calls this."""
-        return tuple(self._epsilon_greedy(state_key(observation)) for observation in observations)
+        return tuple(
+            self._epsilon_greedy(state_key(observation), observation, rows, cols, mask_toggle)
+            for observation in observations
+        )
 
-    def act_greedy(self, observations):
+    def act_greedy(self, observations, rows=GRID_ROWS, cols=GRID_COLS, mask_toggle=True):
         """Argmax of Q for each robot. evaluate() requires this policy."""
         return tuple(
-            self.q.greedy_action(state_key(observation), self.rng, deterministic=True)
+            self.q.greedy_action(
+                state_key(observation),
+                self.rng,
+                deterministic=True,
+                legal=legal_action_ids(observation, rows, cols, mask_toggle),
+            )
             for observation in observations
         )
 
@@ -114,6 +127,10 @@ class QLearningAgent:
         values = data["values"]
         if keys.shape[0] != values.shape[0]:
             raise ValueError("saved Q-learning keys and values have different lengths")
+        if values.ndim != 2 or values.shape[1] != self.q.n_actions:
+            raise ValueError(
+                f"saved Q-learning rows have width {getattr(values, 'shape', None)}, expected {self.q.n_actions} actions"
+            )
         for key, row in zip(keys, values):
             state = tuple(int(part) for part in key)
             self.q.rows[state] = np.asarray(row, dtype=np.float64).copy()
@@ -121,10 +138,11 @@ class QLearningAgent:
         self.completed_episodes = int(data["completed_episodes"])
         return self
 
-    def _epsilon_greedy(self, state):
+    def _epsilon_greedy(self, state, observation, rows, cols, mask_toggle):
+        legal = legal_action_ids(observation, rows, cols, mask_toggle)
         if float(self.rng.random()) < self.epsilon:
-            return int(self.rng.integers(0, N_ACTIONS))
-        return self.q.greedy_action(state, self.rng, deterministic=False)
+            return int(self.rng.choice(legal))
+        return self.q.greedy_action(state, self.rng, deterministic=False, legal=legal)
 
     def _backup_each(self, observations, actions, reward, terminal, next_observations):
         if len(observations) != N_AGENTS or len(actions) != N_AGENTS:
@@ -140,16 +158,20 @@ class QLearningAgent:
                 target = q_learning_target(robot_reward, 0.0, gamma, terminal=True)
             else:
                 next_state = state_key(next_observations[robot])
-                # Best stored action, including when the behaviour policy
-                # will execute a different one.
-                next_q = self.q.max_value(next_state)
+                # Best legal action, including when the behaviour policy
+                # will execute a different one. An illegal toggle is not a
+                # backup target, because the behaviour policy cannot take it.
+                next_q = self.q.max_value(
+                    next_state,
+                    legal_action_ids(next_observations[robot]),
+                )
                 target = q_learning_target(robot_reward, next_q, gamma, terminal=False)
             errors.append(self.q.update(state, action, target, alpha))
         return tuple(errors)
 
 
 def _robot_reward(reward, robot):
-    """Scalar reward, or the entry that belongs to this robot."""
+    """Per-robot reward, or one scalar applied to every robot."""
     if isinstance(reward, (int, float)):
         return float(reward)
     return float(reward[robot])

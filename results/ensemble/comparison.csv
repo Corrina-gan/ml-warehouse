@@ -1,0 +1,4 @@
+seed,team_return_mean,team_return_std,success_rate,deliveries_mean,blocked_forward_rate,disagreement_rate,majority_rate,split_rate,decisions,disagreements,majorities,splits
+0,1.0,1.3333333333333333,0.5,1.0,0.0,1.0,0.6405,0.3595,10000,10000,6405,3595
+1,0.0,0.0,0.0,0.0,0.0,0.9928,0.9928,0.0,10000,9928,9928,0
+2,0.2,0.42163702135578396,0.2,0.2,0.0,0.9993,0.8274,0.1719,10000,9993,8274,1719

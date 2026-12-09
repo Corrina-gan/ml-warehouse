@@ -1,0 +1,98 @@
+{
+  "algorithm": "SARSA",
+  "stage": "selected",
+  "steps": 100000,
+  "run_seeds": [
+    0,
+    1,
+    2
+  ],
+  "validation_seeds": [
+    2000000,
+    2000001,
+    2000002,
+    2000003,
+    2000004
+  ],
+  "final_evaluation_seeds": [
+    10000000,
+    10000001,
+    10000002,
+    10000003,
+    10000004,
+    10000005,
+    10000006,
+    10000007,
+    10000008,
+    10000009
+  ],
+  "tuned": {
+    "alpha": 0.1,
+    "gamma": 0.99,
+    "epsilon_start": 1.0,
+    "epsilon_min": 0.0,
+    "epsilon_schedule": "glie"
+  },
+  "trial": 4,
+  "per_seed": [
+    {
+      "seed": 0,
+      "training_reward_sum": 4153.0,
+      "training_deliveries": 199,
+      "team_return_mean": 7.4,
+      "team_return_std": 8.08084154033477,
+      "success_rate": 1.0,
+      "deliveries_mean": 7.4,
+      "blocked_forward_rate": 0.0912938331318017,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    },
+    {
+      "seed": 1,
+      "training_reward_sum": 4084.0,
+      "training_deliveries": 199,
+      "team_return_mean": 17.0,
+      "team_return_std": 9.669539802906858,
+      "success_rate": 1.0,
+      "deliveries_mean": 17.0,
+      "blocked_forward_rate": 0.0015564202334630351,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    },
+    {
+      "seed": 2,
+      "training_reward_sum": 4194.0,
+      "training_deliveries": 199,
+      "team_return_mean": 14.2,
+      "team_return_std": 3.271085446759225,
+      "success_rate": 1.0,
+      "deliveries_mean": 14.2,
+      "blocked_forward_rate": 0.0003169572107765452,
+      "seeds": [
+        2000000,
+        2000001,
+        2000002,
+        2000003,
+        2000004
+      ]
+    }
+  ],
+  "team_return_mean": 12.866666666666667,
+  "team_return_std": 4.936935621752964,
+  "success_rate": 1.0,
+  "deliveries_mean": 12.866666666666667,
+  "blocked_forward_rate": 0.03105573685868043,
+  "training_reward_sum": 12431.0,
+  "training_deliveries": 597,
+  "selection": "Highest mean greedy team return across training seeds 0, 1, and 2 on the validation episode seeds. A tie prefers the higher success rate, then the smaller sample standard deviation, then the lower blocked-forward rate, then the earlier trial. The default evaluation seeds are not used here."
+}

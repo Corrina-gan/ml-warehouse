@@ -1,0 +1,66 @@
+{
+  "algorithm": "PPO",
+  "key": "ppo",
+  "max_rounds": 3,
+  "rounds_trained": 2,
+  "steps_per_round": 5000,
+  "source": "tuned settings",
+  "run_seed": 2,
+  "validation_seeds": [
+    2000000,
+    2000001,
+    2000002
+  ],
+  "stop": "no improvement over the best validation mean",
+  "best_round": 0,
+  "best_checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\ppo\\best\\ppo.pt",
+  "rounds": [
+    {
+      "trial": 4,
+      "tuned": {
+        "learning_rate": 0.0003,
+        "gamma": 0.99,
+        "rollout_steps": 500,
+        "minibatch_size": 125,
+        "epochs": 4,
+        "clip_eps": 0.2,
+        "entropy_coef_start": 0.02,
+        "entropy_coef_end": 0.001,
+        "forward_bias": 2.0
+      },
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\ppo\\round_00\\seed_2\\ppo.pt",
+      "team_return_mean": 0.0,
+      "deliveries_mean": 0.0,
+      "success_rate": 0.0,
+      "blocked_forward_rate": 0.0,
+      "round": 0,
+      "problems": [
+        "no_delivery"
+      ]
+    },
+    {
+      "trial": 2,
+      "tuned": {
+        "learning_rate": 0.0001,
+        "gamma": 0.99,
+        "rollout_steps": 500,
+        "minibatch_size": 250,
+        "epochs": 4,
+        "clip_eps": 0.2,
+        "entropy_coef_start": 0.02,
+        "entropy_coef_end": 0.001,
+        "forward_bias": 2.0
+      },
+      "checkpoint": "C:\\ml-warehouse\\results\\reliability\\auto_refine\\ppo\\round_01\\seed_2\\ppo.pt",
+      "team_return_mean": 0.0,
+      "deliveries_mean": 0.0,
+      "success_rate": 0.0,
+      "blocked_forward_rate": 0.0,
+      "round": 1,
+      "problems": [
+        "no_delivery"
+      ]
+    }
+  ],
+  "remark": "PPO trained 2 rounds of 5000 steps, with a cap of 3. The best validation mean is 0.00 from round 0 (trial 4). The loop stopped because: no improvement over the best validation mean."
+}
