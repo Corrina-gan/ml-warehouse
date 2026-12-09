@@ -32,7 +32,7 @@ ACTION_NAMES = ("No-op", "Forward", "Left", "Right", "Toggle load")
 DELIVERY_REWARD = 1.0
 
 # Discount used when an algorithm learns from these rewards. Not an environment attribute.
-GAMMA = 0.99
+GAMMA = 0.95
 
 # evaluate() plays these episodes. Report that result for every algorithm.
 EVAL_EPISODES = 10
