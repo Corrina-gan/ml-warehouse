@@ -13,10 +13,12 @@ random-request path are unchanged.
 import time
 import warnings
 
-from environment.config import MAX_STEPS, N_AGENTS, NOOP
+from environment.config import MAX_STEPS, N_AGENTS, NOOP, TOGGLE_LOAD
 from environment.environment import make_warehouse
 from shared.evaluation import seed_action_rng
+from shared.observation import REQUESTED_HERE_INDEX
 from shared.shelf_catalog import find_shelf, shelf_code
+from shared.steer import StuckRecovery
 from shared.task_features import attach_task
 
 
@@ -75,16 +77,26 @@ def play_shelf_plan(choose, plan, seed):
         team_reward = 0.0
         steps = 0
         idle = tuple(index for index, group in enumerate(plan) if not group)
+        recovery = StuckRecovery()
         for step_index in range(1, MAX_STEPS + 1):
             queued = list(warehouse.request_queue)
-            attached = attach_task(warehouse, observations, _owned_cells(warehouse, groups, delivered))
-            actions = choose(attached)
-            actions = tuple(NOOP if index in idle else action for index, action in enumerate(actions))
-            observations, rewards, terminated, truncated, _info = env.step(tuple(actions))
+            owned = _owned_cells(warehouse, groups, delivered)
+            attached = attach_task(warehouse, observations, owned)
+            for agent, observation, cells in zip(warehouse.agents, attached, owned):
+                observation[REQUESTED_HERE_INDEX] = (agent.x, agent.y) in cells
+            actions = recovery.correct(attached, choose(attached), warehouse)
+            actions = tuple(
+                _assigned_action(agent, observation, action, cells)
+                for agent, observation, action, cells in zip(warehouse.agents, attached, actions, owned)
+            )
+            observations, rewards, terminated, truncated, _info = env.step(actions, owned_shelves=owned)
             for shelf in queued:
                 if shelf not in warehouse.request_queue:
                     delivered.add(int(shelf.id))
+                    codes_by_id.pop(int(shelf.id), None)
             _restore_queue(warehouse, requested, delivered)
+            if len(warehouse.request_queue) != len(queued):
+                observations = tuple(warehouse._make_obs(agent) for agent in warehouse.agents)
             team = float(sum(rewards))
             team_reward += team
             steps = step_index
@@ -96,6 +108,9 @@ def play_shelf_plan(choose, plan, seed):
             "frames": frames,
             "delivered": len(delivered) == len(requested),
             "delivered_count": len(delivered),
+            "delivered_by_robot": tuple(
+                sum(int(shelf.id) in delivered for shelf in group) for group in groups
+            ),
             "requested_count": len(requested),
             "steps": steps,
             "reward": team_reward,
@@ -107,6 +122,13 @@ def play_shelf_plan(choose, plan, seed):
         }
     finally:
         env.close()
+
+
+def _assigned_action(agent, observation, action, cells):
+    if agent.carrying_shelf is None:
+        if not cells or (action == TOGGLE_LOAD and not observation[REQUESTED_HERE_INDEX]):
+            return NOOP
+    return action
 
 
 def _origin(shelf, robot):
@@ -229,7 +251,7 @@ def _snapshot(warehouse, actions, target_id, rewards=None):
                 "x": int(shelf.x),
                 "y": int(shelf.y),
                 "requested": shelf in requested,
-                "highlight": int(shelf.id) in codes if codes else int(shelf.id) == one_id,
+                "highlight": int(shelf.id) in codes or int(shelf.id) == one_id,
                 "code": codes.get(int(shelf.id), ""),
             }
             for shelf in warehouse.shelfs

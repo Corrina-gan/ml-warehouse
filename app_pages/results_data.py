@@ -34,6 +34,52 @@ ALGORITHMS = (
 )
 TIME_KEYS = ("elapsed_seconds", "train_seconds", "duration_seconds")
 MOVING_AVERAGE = 10
+COMPARISON_METRICS = {
+    "team_return_mean": "Mean team reward",
+    "team_return_std": "Average episode reward SD",
+    "success_rate": "Success rate",
+    "blocked_forward_rate": "Blocked-forward rate",
+    "deliveries_mean": "Mean deliveries",
+}
+
+
+def _saved_csv(path):
+    try:
+        return pd.read_csv(path)
+    except (OSError, pd.errors.EmptyDataError, pd.errors.ParserError):
+        return pd.DataFrame()
+
+
+def load_official_comparisons():
+    comparisons = {
+        item["name"]: _saved_csv(RESULTS / "official" / item["key"] / "comparison.csv")
+        for item in ALGORITHMS
+    }
+    baseline = RESULTS / "baseline" / "random_policy_summary.csv"
+    random = pd.DataFrame([_read_summary(baseline)]) if baseline.is_file() else pd.DataFrame()
+    return comparisons, random, _saved_csv(RESULTS / "ensemble" / "comparison.csv")
+
+
+def load_official_learning_curves():
+    logs = []
+    for item in ALGORITHMS:
+        for seed in SEEDS:
+            path = RESULTS / "official" / item["key"] / f"seed_{seed}" / "eval_log.csv"
+            log = _saved_csv(path)
+            if {"env_steps", "team_return_mean"}.issubset(log.columns):
+                scores = log[["env_steps", "team_return_mean"]].apply(pd.to_numeric, errors="coerce")
+                scores = scores.dropna().loc[lambda rows: rows["env_steps"].between(0, TOTAL_ENV_STEPS)]
+                logs.append(scores.drop_duplicates("env_steps", keep="last").assign(Algorithm=item["name"]))
+    if not logs:
+        return pd.DataFrame()
+    return (
+        pd.concat(logs, ignore_index=True)
+        .groupby(["Algorithm", "env_steps"], as_index=False)
+        .agg(**{
+            "Mean team reward": ("team_return_mean", "mean"),
+            "Training seeds": ("team_return_mean", "count"),
+        })
+    )
 
 
 def build_report():
@@ -48,6 +94,16 @@ def build_report():
         "random": _load_random(),
         "long_ppo": _load_long_ppo(),
     }
+
+
+def measure_untrained_deliveries(algorithm, training_seed, seeds):
+    """Measure delivery performance without loading any trained weights."""
+    from app_pages.warehouse_view import _untrained_agent
+    from shared.evaluation import evaluate, seed_action_rng
+
+    seed_action_rng(training_seed)
+    agent = _untrained_agent(algorithm, training_seed)
+    return evaluate(agent.choose_actions, seeds=seeds)["deliveries_mean"]
 
 
 def measure_action_counts(algorithm, weights_path, weights_mtime, seeds):
@@ -231,6 +287,8 @@ def _load_algorithm(name, key):
         "mean_return": float(returns.mean()),
         "mean_deliveries": float(deliveries.mean()),
         "success_rate": float(successes.mean()),
+        "mean_episode_length": summary.get("length_mean"),
+        "blocked_forward_rate": summary.get("blocked_forward_rate"),
         "return_std": float(returns.std(ddof=1)) if len(returns) > 1 else 0.0,
         "seed_return_std": float(seed_returns.std(ddof=1)) if len(seed_returns) > 1 else 0.0,
         "episode_count": int(len(played)),
@@ -345,11 +403,15 @@ def _load_random():
     returns = played["team_return"].astype(float)
     deliveries = played["deliveries"].astype(float)
     successes = deliveries > 0
+    summary_path = episode_path.with_name("random_policy_summary.csv")
+    summary = _read_summary(summary_path) if summary_path.is_file() else {}
     return {
         "name": "Random",
         "mean_return": float(returns.mean()),
         "mean_deliveries": float(deliveries.mean()),
         "success_rate": float(successes.mean()),
+        "mean_episode_length": summary.get("length_mean"),
+        "blocked_forward_rate": summary.get("blocked_forward_rate"),
         "return_std": float(returns.std(ddof=1)) if len(returns) > 1 else 0.0,
         "seed_return_std": None,
         "episode_count": int(len(played)),

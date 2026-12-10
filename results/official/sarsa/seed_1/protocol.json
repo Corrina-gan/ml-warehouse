@@ -9,7 +9,7 @@
   "update": "On a continuing step, Q(s, a) moves toward reward + gamma * Q(s', a'), where a' is the epsilon-greedy action selected for s'. That same a' is executed next. On a true terminal, the target is the reward alone. is_true_terminal stays false at the 500-step limit, so the last step bootstraps and the episode then resets.",
   "exploration": "decaying",
   "settings": {
-    "gamma": 0.99,
+    "gamma": 0.95,
     "alpha": 0.1,
     "epsilon_start": 1.0,
     "epsilon_min": 0.05,
@@ -20,9 +20,9 @@
     "planned_episodes": 200
   },
   "eval_episodes": 10,
-  "final_team_return_mean": 3.4,
+  "final_team_return_mean": 13.2,
   "trained_env_steps": 200000,
   "extended": true,
-  "extended_team_return_mean": 14.7,
-  "elapsed_seconds": 443.978
+  "extended_team_return_mean": 23.3,
+  "elapsed_seconds": 471.32
 }

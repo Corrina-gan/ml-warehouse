@@ -1,7 +1,7 @@
 {
   "comparison_steps": 100000,
-  "deliveries_before": 3.5,
-  "deliveries_at_comparison": 3.8,
+  "deliveries_before": 7.3,
+  "deliveries_at_comparison": 13.0,
   "extended": true,
   "extended_steps": 200000,
   "trained_steps": 200000

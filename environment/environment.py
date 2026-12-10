@@ -35,15 +35,15 @@ class _ShelfGuard(gym.Wrapper):
     as a wall.
     """
 
-    def step(self, actions):
+    def step(self, actions, *, owned_shelves=None):
         from shared.action_mask import empty_shelf_backwards, empty_shelf_forwards
 
         warehouse = self.unwrapped
         chosen = [int(action) for action in actions]
-        for index, closed in enumerate(empty_shelf_forwards(warehouse)):
+        for index, closed in enumerate(empty_shelf_forwards(warehouse, owned_shelves)):
             if closed and chosen[index] == FORWARD:
                 chosen[index] = NOOP
-        for index, closed in enumerate(empty_shelf_backwards(warehouse)):
+        for index, closed in enumerate(empty_shelf_backwards(warehouse, owned_shelves)):
             if closed and chosen[index] == BACKWARD:
                 chosen[index] = NOOP
         return self.env.step(tuple(chosen))

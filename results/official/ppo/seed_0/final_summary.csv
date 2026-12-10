@@ -1,10 +1,10 @@
 metric,value
 env_id,rware-tiny-2ag-v2
 episodes,10
-team_return_mean,0.7
-team_return_std,0.8232726023485646
-success_rate,0.5
-deliveries_mean,0.7
+team_return_mean,0.1
+team_return_std,0.31622776601683794
+success_rate,0.1
+deliveries_mean,0.1
 blocked_forward_rate,0.0
 length_mean,500.0
-robot_return_mean,0.400000 0.300000
+robot_return_mean,0.000000 0.100000

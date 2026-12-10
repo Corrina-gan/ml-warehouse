@@ -51,9 +51,12 @@ st.caption(
 
 actions = load_csv("action_descriptions.csv")
 st.dataframe(
-    actions.rename(columns={"action_id": "ID", "name": "Action", "effect": "Effect"}),
+    actions.assign(action_id=actions["action_id"].astype("string")).rename(
+        columns={"action_id": "ID", "name": "Action", "effect": "Effect"}
+    ),
     hide_index=True,
     width="stretch",
+    column_config={"ID": st.column_config.TextColumn(width="small")},
 )
 
 st.markdown("**How often did each action outcome happen?**")
@@ -65,7 +68,7 @@ st.caption(
 outcomes = action_outcomes()
 chart = (
     alt.Chart(outcomes)
-    .mark_bar(color="#167D72")
+    .mark_bar(color="#3D81B4")
     .encode(
         y=alt.Y("label:N", sort="-x", title="Outcome"),
         x=alt.X(

@@ -244,39 +244,28 @@ def _draw(before, after, steps=0, seconds=0.0):
     step = min(int(st.session_state["warehouse_step"]), length)
     st.caption(f"Viewing step {step}" if length else "Step 0 · Press Play or Step to begin.")
     st.html(_legend(len(before["frames"][0]["agents"])))
-    left, right = st.columns(2)
-    with left, st.container(border=True):
-        _panel(
-            "Before training",
-            before,
-            step,
-            "The untrained policy plays the episode. It has not learned the delivery yet.",
-            steps,
-            seconds,
+    left, right = st.columns(2, border=True)
+    with left:
+        _panel("Before training", before, step, steps, seconds)
+    with right:
+        _panel("After training", after, step, steps, seconds)
+    with st.expander("Run details"):
+        st.caption("Before training uses the untrained policy.")
+        algorithm = st.session_state["warehouse_algorithm"]
+        st.caption(
+            f"After training uses the saved {algorithm} policy. "
+            "If a robot stalls, it follows an open path to the shelf or goal."
         )
-    with right, st.container(border=True):
-        blurb = (
-            "The saved policy chooses the action. "
-            + st.session_state.get("warehouse_policy_note", "")
-            + " If a robot spins, waits, paces, or blocks the other robot, "
-            "the grid follows the open path to the shelf or the goal until that delivery is finished."
-        )
-        _panel(
-            f"After training ({st.session_state['warehouse_algorithm']})",
-            after,
-            step,
-            blurb,
-            steps,
-            seconds,
-        )
+        policy_note = st.session_state.get("warehouse_policy_note")
+        if policy_note:
+            st.caption(policy_note)
 
 
-def _panel(title, episode, step, blurb, steps=0, seconds=0.0):
+def _panel(title, episode, step, steps=0, seconds=0.0):
     frames = episode["frames"]
     frame = frames[step]
     total_reward, pickups, deliveries = _score_so_far(episode, step)
     st.markdown(f"**{title}**")
-    st.caption(blurb)
     catalog = _tiny_layout(episode["layout"])
     st.html(_image_html(
         render(episode["layout"], frame, frames[:step], steps, seconds, catalog=catalog),
@@ -694,7 +683,7 @@ def _snapshot(warehouse, actions, rewards=None):
 STYLE = """
 <style>
 .wv-shell { padding: .85rem; border: 1px solid #dedcf0; border-radius: .65rem; background: #f2f0fb; }
-.wv-coordinate-frame { position: relative; width: min(100%, max(30rem, calc(var(--c) * 2rem))); margin: auto;
+.wv-coordinate-frame { position: relative; width: min(100%, max(var(--wv-grid-width, 30rem), calc(var(--c) * 2rem))); margin: auto;
   padding: 1.1rem 0 0 1.1rem; box-sizing: border-box; }
 .wv-label { position: absolute; color: #514c67; font: 600 .64rem/1 ui-monospace, monospace; }
 .wv-cols { position: absolute; top: 0; right: 0; left: 1.1rem; }
