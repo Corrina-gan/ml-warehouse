@@ -1,0 +1,13 @@
+Algorithm,Trial,Training seed,In the charts,Average reward,Success rate,Reward SD,Training time
+Q-learning,4,0,No,7.00,80%,6.24,2.4 min
+Q-learning,4,1,No,8.40,80%,9.81,2.4 min
+Q-learning,4,2,Yes,10.40,80%,6.50,2.3 min
+SARSA,4,0,No,7.40,100%,8.08,1.7 min
+SARSA,4,1,Yes,17.00,100%,9.67,1.8 min
+SARSA,4,2,No,14.20,100%,3.27,1.6 min
+REINFORCE,2,0,Yes,0.40,20%,0.89,5.4 min
+REINFORCE,2,1,No,0.00,0%,0.00,5.7 min
+REINFORCE,2,2,No,0.00,0%,0.00,5.2 min
+PPO,4,0,No,12.00,80%,6.75,5.7 min
+PPO,4,1,No,9.40,100%,4.28,5.6 min
+PPO,4,2,Yes,21.40,100%,1.52,6.3 min

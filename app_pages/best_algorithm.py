@@ -1,4 +1,4 @@
-"""Rank saved policies using rewards from shared validation episodes."""
+"""Compare the held-out and validation rankings for saved tuned policies."""
 
 from html import escape
 
@@ -6,7 +6,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from app_pages.results_data import build_report
+from app_pages.results_data import ALGORITHMS, build_report, load_held_out_comparison
+from environment.config import EVAL_SEEDS, SEEDS
 
 
 REWARD_COLUMNS = {
@@ -39,6 +40,19 @@ def _rank_policies(frame: pd.DataFrame) -> pd.DataFrame:
 def _inject_custom_css() -> None:
     st.html("""
         <style>
+        .st-key-held_out_summary {
+            border-top: 3px solid #548DC2;
+        }
+        .st-key-best_algorithm_summary {
+            border-top: 3px solid #42956B;
+        }
+        .st-key-held_out_summary [data-testid="stMetric"] {
+            background: #EAF4FF;
+            border-radius: 10px;
+        }
+        .st-key-held_out_summary [data-testid="stMetric"] :is(p, [data-testid="stMetricValue"]) {
+            color: #25354A;
+        }
         .st-key-best_algorithm_summary [data-testid="stHorizontalBlock"] > :nth-child(1) {
             --metric-background: #EAF8EF;
             --metric-accent: #42956B;
@@ -65,19 +79,17 @@ def _inject_custom_css() -> None:
         }
 
         /* Chart & Table Card Containers */
-        .st-key-best_algorithm_chart,
-        .st-key-best_algorithm_table {
-            border-radius: 20px;
-            padding: clamp(16px, 2vw, 26px);
-            border: 1px solid rgba(148, 163, 184, 0.22);
+        .st-key-dashboard_panel_best_algorithm_chart,
+        .st-key-dashboard_panel_held_out_chart,
+        .st-key-dashboard_panel_best_algorithm_table {
             box-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.08);
             margin-bottom: 1.25rem;
         }
-        .st-key-best_algorithm_chart [data-testid="stSegmentedControl"] button {
+        .st-key-dashboard_panel_best_algorithm_chart [data-testid="stSegmentedControl"] button {
             min-height: 44px;
             padding: 0.5rem 1rem;
         }
-        .st-key-best_algorithm_chart [data-testid="stSegmentedControl"] button p {
+        .st-key-dashboard_panel_best_algorithm_chart [data-testid="stSegmentedControl"] button p {
             font-size: 1rem;
         }
         .best-leaderboard-scroll { overflow-x: auto; }
@@ -154,30 +166,35 @@ def _leaderboard(frame: pd.DataFrame) -> str:
     )
 
 
-def _show_ranking(frame: pd.DataFrame) -> None:
-    _inject_custom_css()
-
+def _show_ranking(frame: pd.DataFrame, episode_count: int) -> None:
     leaders = frame.loc[frame["Rank"].eq(1), "Algorithm"].tolist()
     winner = frame.iloc[0]
-    gap_value = winner["Total reward"] - frame.iloc[1]["Total reward"] if len(frame) > 1 else None
+    margin = (
+        (winner["Total reward"] - frame.iloc[1]["Total reward"]) / episode_count
+        if len(frame) > 1 else None
+    )
 
     with st.container(key="best_algorithm_summary", border=True):
-        st.caption("Highest team reward" if len(leaders) == 1 else "Tied for highest team reward")
+        st.caption("Highest validation reward" if len(leaders) == 1 else "Tied for highest validation reward")
         st.subheader(", ".join(leaders))
         reward_cards = st.columns(4)
         for card, metric in zip(reward_cards, METRICS):
             value = winner[metric]
             card.metric(metric, f"{value:,.2f}" if pd.notna(value) else "—", border=True)
-        reward_cards[-1].metric("Lead margin", f"{gap_value:+,.2f}" if gap_value is not None else "—", border=True)
+        reward_cards[-1].metric(
+            "Lead margin per episode",
+            f"{margin:+,.2f}" if margin is not None else "—",
+            border=True,
+        )
 
     # 2. Interactive Comparison Chart
     algorithms = frame["Algorithm"].tolist()
     color_range = [ALGORITHM_COLORS.get(name, "#64748B") for name in algorithms]
 
-    with st.container(key="best_algorithm_chart", border=True):
+    with st.container(key="dashboard_panel_best_algorithm_chart", border=True):
         heading, controls = st.columns([2, 3], vertical_alignment="center")
         with heading:
-            st.subheader("Performance breakdown")
+            st.subheader("Validation reward breakdown")
             st.caption("Select any bar to inspect individual robot contributions.")
         with controls:
             metric = controls.segmented_control(
@@ -253,7 +270,7 @@ def _show_ranking(frame: pd.DataFrame) -> None:
                     value = selected[field]
                     column.metric(field, f"{value:,.2f}" if pd.notna(value) else "—")
 
-    with st.container(key="best_algorithm_table", border=True):
+    with st.container(key="dashboard_panel_best_algorithm_table", border=True):
         st.subheader("Validation leaderboard")
         st.html(_leaderboard(frame))
 
@@ -264,9 +281,68 @@ def _show_ranking(frame: pd.DataFrame) -> None:
             )
 
 
+def _show_held_out_ranking(runs) -> None:
+    st.header("Final held-out test")
+    st.caption(
+        f"Mean team return per episode across {len(EVAL_SEEDS)} shared test episodes "
+        f"for each of {len(SEEDS)} training seeds in the selected trial."
+    )
+    rows = load_held_out_comparison(runs)
+    if not rows:
+        st.info("No matching held-out test scores are available.")
+        return
+
+    winner = rows[0]["Mean team return"]
+    leaders = [row["Algorithm"] for row in rows if row["Mean team return"] == winner]
+    label = "Held-out test winner" if len(leaders) == 1 else "Tied held-out test winners"
+    if len(rows) == len(ALGORITHMS):
+        with st.container(key="held_out_summary", border=True):
+            st.caption(label)
+            st.subheader(", ".join(leaders))
+            score, lead = st.columns(2)
+            score.metric("Mean team return per episode", f"{winner:.2f}", border=True)
+            margin = winner - rows[1]["Mean team return"]
+            lead.metric("Lead margin per episode", f"+{margin:.2f}", border=True)
+    else:
+        st.info("The held-out leaderboard is partial. Some selected trials have no matching test scores.")
+
+    frame = pd.DataFrame(rows)
+    algorithms = frame["Algorithm"].tolist()
+    bars = alt.Chart(frame).encode(
+        y=alt.Y("Algorithm:N", sort=algorithms, title=None),
+        x=alt.X("Mean team return:Q", title="Mean team return per episode"),
+    )
+    colored_bars = bars.mark_bar(cornerRadiusEnd=5).encode(
+        color=alt.Color(
+            "Algorithm:N",
+            scale=alt.Scale(domain=algorithms, range=[ALGORITHM_COLORS[name] for name in algorithms]),
+            legend=None,
+        ),
+        tooltip=["Algorithm:N", "Trial:Q", alt.Tooltip("Mean team return:Q", format=".2f")],
+    )
+    values = bars.mark_text(align="left", dx=7).encode(
+        text=alt.Text("Mean team return:Q", format=".2f"),
+    )
+    with st.container(key="dashboard_panel_held_out_chart", border=True):
+        st.subheader("Held-out reward breakdown")
+        st.altair_chart(
+            (colored_bars + values).properties(height=170, padding={"right": 42}).configure_view(stroke=None),
+            width="stretch",
+        )
+    st.dataframe(
+        frame,
+        hide_index=True,
+        width="stretch",
+        column_config={"Mean team return": st.column_config.NumberColumn(format="%.2f")},
+    )
+
+
 def _page() -> None:
+    _inject_custom_css()
     report = build_report()
     runs = [item for item in report["algorithms"] if item["status"] == "official"]
+    _show_held_out_ranking(runs)
+    st.header("Validation comparison")
     if not runs:
         st.info("No saved tuned evaluations are available.")
         return
@@ -280,7 +356,9 @@ def _page() -> None:
     if excluded:
         st.info("Saved evaluations are unavailable for " + ", ".join(excluded) + ".")
 
-    st.caption(f"Evaluated across **{len(seeds)}** shared validation episodes")
+    st.caption(
+        f"Total team reward for each selected checkpoint across **{len(seeds)}** shared validation episodes."
+    )
     rows = []
     for item in runs:
         episodes = item["episodes"]
@@ -292,7 +370,7 @@ def _page() -> None:
             "Training seed": item["run_seed"],
             **totals.to_dict(),
         })
-    _show_ranking(_rank_policies(pd.DataFrame(rows)))
+    _show_ranking(_rank_policies(pd.DataFrame(rows)), len(seeds))
 
 
 _page()

@@ -211,7 +211,7 @@ def _trials(report, folder):
         if not baseline.empty:
             frame["reward_change"] = frame["team_return_mean"] - baseline.iloc[0]
     if pd.notna(best_trial):
-        with st.container(border=True):
+        with st.container(key="dashboard_panel_selected_trial", border=True):
             st.subheader(f"{choice} · Selected trial {best_trial:g}")
             selected_rows = frame.loc[frame["Selected"]]
             trial = selected_rows.iloc[0] if not selected_rows.empty else {}
@@ -254,7 +254,8 @@ def _trials(report, folder):
     with chart_column:
         st.markdown("**Validation reward by trial**")
         st.caption("Click a bar to inspect its settings. The dashed line marks Trial 0.")
-        picked_trial = _trial_chart(frame, settings_labels, item["key"])
+        with st.container(key="dashboard_panel_tuning_chart", border=True):
+            picked_trial = _trial_chart(frame, settings_labels, item["key"])
     with detail_column:
         if "trial" not in frame or frame["trial"].dropna().empty:
             st.info("No numbered trials are available to inspect.")
@@ -326,7 +327,8 @@ def _final_evaluation(report, folder):
         best_rows = scores["Algorithm"].eq(winner["name"]) if winner is not None else None
         if best_rows is not None:
             scores.loc[best_rows, "Result"] = "Best"
-        _table(scores, highlight=best_rows)
+        with st.container(key="dashboard_panel_final_rank", border=True):
+            _table(scores, highlight=best_rows)
         if winner is None:
             st.caption("The best tuned algorithm is chosen after all four held-out scores are saved.")
         else:
@@ -384,19 +386,14 @@ def _final_evaluation(report, folder):
 
 
 
-view_col, refresh_col = st.columns([5, 1], vertical_alignment="bottom")
-with view_col:
-    section = st.segmented_control(
-        "Results view",
-        ["Tuning results", "Final test"],
-        default="Tuning results",
-        key="tuning_results_view",
-        required=True,
-        width="stretch",
-    )
-with refresh_col:
-    if st.button("Refresh results", width="stretch"):
-        _tuning.clear()
+section = st.segmented_control(
+    "Results view",
+    ["Tuning results", "Final test"],
+    default="Tuning results",
+    key="tuning_results_view",
+    required=True,
+    width="stretch",
+)
 
 
 
