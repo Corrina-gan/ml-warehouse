@@ -6,10 +6,10 @@
   "observation": "71 warehouse values plus the offset to the shelf assigned to that robot. A shelf another robot is carrying is excluded. The closer empty robot keeps its nearest shelf, and the other empty robot is sent to the other request. After that shelf is picked up, the offset switches to the nearest goal. The goal offset is zero before the pickup. The last two numbers are the first step of an open path to that target, around shelves and the other robot. PPO multiplies the four offset numbers by 38 before the network, so one cell of error has size 2. Column and row are multiplied by 0.1. The requested-shelf bit on the robot's own cell is multiplied by 10, because those offsets are zero when the robot is standing on the shelf it should pick up. The carrying flag stays 0 or 1.",
   "parameter_sharing": true,
   "actor": "categorical policy over 6 actions, shared by both robots. The entropy coefficient falls linearly from 0.02 to 0.001 across the step budget. Greedy evaluation is argmax of the masked logits. A tie keeps the lowest action id. Forward and backward are removed from the distribution when they would hit the map edge, the other robot, or a standing shelf that is not the assigned pickup. Toggle is removed unless the robot is on its requested shelf or is putting a carried shelf down on a storage cell.",
-  "critic": "separate value network, same hidden widths as the actor. Its target is that robot's learning reward, including the stage bonus. The actor and the critic both see the scaled destination offsets. The recorded team return does not include the stage bonus.",
+  "critic": "separate value network, same hidden widths as the actor, updated by the shared Adam step. Its target is that robot's learning reward, including the stage bonus. The actor and the critic both see the scaled destination offsets. The recorded team return does not include the stage bonus.",
   "bootstrap": "is_true_terminal stays false at the 500-step limit, so the value target bootstraps from the observation returned by step(). done stops the advantage from crossing into the next episode.",
   "settings": {
-    "gamma": 0.99,
+    "gamma": 0.95,
     "hidden": [
       128,
       128
@@ -23,6 +23,7 @@
     "adam_eps": 1e-05,
     "entropy_coef_start": 0.02,
     "entropy_coef_end": 0.001,
+    "forward_bias": 0.0,
     "destination_scale": 38.0,
     "coordinate_scale": 0.1,
     "requested_scale": 10.0,
@@ -34,9 +35,9 @@
     "eval_every_steps": 10000
   },
   "eval_episodes": 10,
-  "final_team_return_mean": 0.6,
-  "trained_env_steps": 100000,
-  "extended": false,
-  "extended_team_return_mean": null,
-  "elapsed_seconds": 490.473
+  "final_team_return_mean": 7.9,
+  "trained_env_steps": 200000,
+  "extended": true,
+  "extended_team_return_mean": 17.8,
+  "elapsed_seconds": 1029.979
 }

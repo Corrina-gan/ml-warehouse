@@ -1,300 +1,250 @@
-"""Show bootstrap intervals, other layouts, bias, adaptation, and the bounded loop.
+"""Compare delivery performance by robot and shelf location."""
 
-The page reads files written by the analysis commands. It does not train.
-"""
+from html import escape
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
-from analysis.auto_refine import MAX_ROUNDS, load_reports
-from analysis.behaviour import load_report as load_behaviour
-from analysis.bootstrap import EPISODES, REPLICATES, load_report as load_bootstrap
-from analysis.conditions import RETRAIN_STEPS, load_report as load_conditions
+from analysis.behaviour import PROJECT_ROOT, load_report as load_behaviour
 
 
-@st.cache_data(show_spinner="Reading the reliability files", ttl=15, max_entries=4)
-def _bootstrap():
-    return load_bootstrap()
-
-
-@st.cache_data(show_spinner="Reading the reliability files", ttl=15, max_entries=4)
-def _conditions():
-    return load_conditions()
-
-
-@st.cache_data(show_spinner="Reading the reliability files", ttl=15, max_entries=4)
+@st.cache_data(show_spinner="Reading the reliability report", ttl=15)
 def _behaviour():
-    return load_behaviour()
-
-
-@st.cache_data(show_spinner="Reading the reliability files", ttl=15, max_entries=4)
-def _loops():
-    return load_reports()
-
-
-def _missing(command):
-    st.info("This check has not been saved yet.")
-    st.caption("Run this from the project folder. The page reads the file it writes.")
-    st.code(command, language="bash")
-
-
-def _show_bootstrap(report):
-    st.subheader("How stable is the average delivery count?")
-    st.write(
-        f"Each saved policy plays {report['episodes']} episodes. Those delivery "
-        f"counts are redrawn with replacement {report['replicates']:,} times. "
-        "The interval is the middle 95% of the redrawn averages."
+    return load_behaviour() or load_behaviour(
+        PROJECT_ROOT / "results" / "reliability_checks" / "behaviour"
     )
-    with st.container(horizontal=True):
-        for row in report["algorithms"]:
-            st.metric(
-                row["algorithm"],
-                f"{row['mean']:.2f}",
-                border=True,
-                help=f"95% interval {row['low']:.2f} to {row['high']:.2f}",
-            )
-    frame = pd.DataFrame(
-        [
-            {
-                "Algorithm": row["algorithm"],
-                "Average deliveries": row["mean"],
-                "Lower bound": row["low"],
-                "Upper bound": row["high"],
-                "Episodes": row["episodes"],
-            }
-            for row in report["algorithms"]
-        ]
-    )
-    st.dataframe(frame, hide_index=True, width="stretch")
-    with st.expander("What the interval is saying"):
-        for row in report["algorithms"]:
-            st.write(row["remark"])
-        st.caption(report["method"])
 
 
-def _show_conditions(report):
-    st.subheader("Do the policies still work on a different warehouse?")
-    st.write(
-        "Transfer keeps the weights trained on the tiny warehouse. "
-        "Retrain starts a new table on that layout and does not read those weights."
-    )
-    for note in report["remarks"]:
-        st.write(note)
-    st.markdown("**Transfer**")
-    _condition_table(report["transfer"])
-    st.markdown("**Retrain**")
-    st.caption(
-        f"Q-learning and SARSA are trained from scratch for {RETRAIN_STEPS:,} steps, "
-        "using the step size and exploration from the selected trial. "
-        "REINFORCE and PPO stay in the transfer test only. Their networks were built "
-        "for two robots, so a wider network would be a different model."
-    )
-    _condition_table(report["retrain"])
-    with st.expander("Why each row was scored or skipped"):
-        for row in report["transfer"] + report["retrain"]:
-            label = f"{row['experiment'].title()} · {row['algorithm']} · {row['env_id']}"
-            st.markdown(f"**{label}**")
-            st.write(row["reason"])
-
-
-def _condition_table(rows):
-    if not rows:
-        st.caption("No rows saved for this experiment.")
+def _show_robots(robots):
+    st.subheader("Compare the robots")
+    st.caption("Average shelves delivered per evaluation episode.")
+    if not robots:
+        st.info("No robot-level results are available for this run.")
         return
-    shown = pd.DataFrame(
-        [
-            {
-                "Algorithm": row["algorithm"],
-                "Warehouse": row["env_id"],
-                "Scored": "Yes" if row.get("scored") else "No",
-                "Average deliveries": None if not row.get("scored") else row["deliveries_mean"],
-                "Episodes with a delivery": None if not row.get("scored") else row["success_rate"],
-            }
-            for row in rows
-        ]
-    )
-    st.dataframe(
-        shown,
-        hide_index=True,
-        width="stretch",
-        column_config={
-            "Average deliveries": st.column_config.NumberColumn(format="%.2f"),
-            "Episodes with a delivery": st.column_config.NumberColumn(format="percent"),
-        },
-    )
+
+    for column, robot in zip(st.columns(len(robots)), robots):
+        column.metric(
+            robot["robot"],
+            f"{robot['average_deliveries']:.2f}",
+            border=True,
+        )
+
+    if len(robots) == 2:
+        first, second = sorted(robots, key=lambda robot: robot["average_deliveries"], reverse=True)
+        gap = first["average_deliveries"] - second["average_deliveries"]
+        if round(gap, 2) == 0:
+            st.caption("Both robots have the same displayed average.")
+        else:
+            st.caption(
+                f"{first['robot']} averaged {gap:.2f} more deliveries per episode "
+                f"than {second['robot']} in this evaluation."
+            )
 
 
-def _show_bias(report):
-    st.subheader("Does one robot or one part of the warehouse do worse?")
+def _show_regions(records):
+    st.subheader("Compare warehouse regions")
+    st.caption(
+        "Rates are calculated as deliveries divided by requests. "
+        "Read the counts alongside the rate, especially for regions with few requests."
+    )
+    regions = pd.DataFrame(records)
+    if regions.empty:
+        st.info("No region results are available for this run.")
+        return
+
+    rated = regions.loc[regions["requested"] > 0].copy()
+    if rated.empty:
+        st.info("There were no recorded requests to calculate regional delivery rates.")
+    else:
+        rated["rate"] = rated["delivered"] / rated["requested"]
+        rated = rated.sort_values(["rate", "region"])
+        lowest = rated["rate"].min()
+        lowest_rows = rated.loc[rated["rate"] == lowest]
+        if len(lowest_rows) == 1:
+            region = lowest_rows.iloc[0]
+            st.info(
+                f"Lowest observed rate: **{region['region'].title()}** "
+                f"({int(region['delivered'])} of {int(region['requested'])} requests delivered, "
+                f"**{region['rate']:.0%}**)."
+            )
+        else:
+            names = ", ".join(lowest_rows["region"].str.title())
+            st.info(f"Lowest observed rate: **{lowest:.0%}**, shared by {names}.")
+
+        _show_region_bars(rated, lowest)
+
+    with st.expander("View exact counts by region"):
+        st.dataframe(
+            regions.rename(columns={"region": "Region", "requested": "Requested", "delivered": "Delivered"}),
+            hide_index=True,
+            width="stretch",
+        )
+
+
+def _show_region_bars(rated, lowest):
+    scale = max(1.0, float(rated["rate"].max()))
+    rows = []
+    for region in rated.itertuples(index=False):
+        name = escape(str(region.region).title())
+        width = 100 * region.rate / scale
+        color = "reliability-region-low" if region.rate == lowest else ""
+        rows.append(
+            '<li class="reliability-region-row">'
+            f'<strong class="reliability-region-name">{name}</strong>'
+            '<span class="reliability-region-track" aria-hidden="true">'
+            f'<span class="reliability-region-fill {color}" style="width:{width:.2f}%"></span>'
+            '</span>'
+            '<span class="reliability-region-number">'
+            f'<strong>{region.rate:.0%}</strong>'
+            f'<small>{int(region.delivered):,} of {int(region.requested):,} delivered</small>'
+            '</span></li>'
+        )
+    st.html("""
+<style>
+.reliability-region-chart {
+    container-type: inline-size;
+    border: 1px solid rgba(128,128,128,.27);
+    border-radius: 12px;
+    padding: .25rem 1.1rem;
+}
+.reliability-region-chart ul { margin: 0; padding: 0; list-style: none; }
+.reliability-region-row {
+    display: grid;
+    grid-template-columns: minmax(7rem, 1fr) minmax(0, 4fr) minmax(8rem, 1fr);
+    align-items: center;
+    gap: 1rem;
+    min-height: 4rem;
+    padding: .65rem 0;
+}
+.reliability-region-row + .reliability-region-row {
+    border-top: 1px solid rgba(128,128,128,.20);
+}
+.reliability-region-track {
+    height: .85rem;
+    border-radius: 999px;
+    overflow: hidden;
+    background: rgba(128,128,128,.20);
+}
+.reliability-region-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: #2563a6;
+}
+.reliability-region-low { background: #c56a18; }
+.reliability-region-number {
+    display: grid;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.reliability-region-number strong { font-size: 1.05rem; }
+.reliability-region-number small { font-size: .8rem; }
+@container (max-width: 440px) {
+    .reliability-region-row { grid-template-columns: 1fr auto; gap: .4rem .75rem; }
+    .reliability-region-track { grid-column: 1 / -1; grid-row: 2; }
+    .reliability-region-number { grid-column: 2; grid-row: 1; }
+}
+</style>
+""" + '<div class="reliability-region-chart"><ul aria-label="Delivery rates by region">'
+        + "".join(rows) + "</ul></div>")
+
+
+def _show_delivery_gap(report):
+    rows = []
+    for algorithm in report["algorithms"]:
+        for region in algorithm["regions"]:
+            requested = region["requested"]
+            if requested == 0:
+                continue
+            undelivered = requested - region["delivered"]
+            rows.append({
+                "Algorithm": algorithm["algorithm"],
+                "Region": region["region"].title(),
+                "Requested": requested,
+                "Undelivered": undelivered,
+                "Gap": undelivered / requested,
+            })
+
+    with st.expander("Error:Undelivered requests by warehouse region"):
+        st.caption(
+            "Share of requests still undelivered when an evaluation episode ends. "
+            "Lower is better. Hover to check the number of requests behind each bar."
+        )
+        if not rows:
+            st.info("There are no recorded shelf requests to compare.")
+            return
+        chart = alt.Chart(pd.DataFrame(rows)).mark_bar().encode(
+            x=alt.X("Region:N", title=None, axis=alt.Axis(labelAngle=0)),
+            xOffset="Algorithm:N",
+            y=alt.Y(
+                "Gap:Q", title="Undelivered share",
+                scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%"),
+            ),
+            color=alt.Color("Algorithm:N", legend=alt.Legend(orient="bottom")),
+            tooltip=[
+                "Algorithm:N", "Region:N", "Requested:Q", "Undelivered:Q",
+                alt.Tooltip("Gap:Q", title="Undelivered share", format=".1%"),
+            ],
+        ).properties(height=270)
+        st.altair_chart(chart, width="stretch")
+
+
+def _show_delivery_balance(report):
     choice = st.selectbox(
-        "Algorithm",
+        "Choose an algorithm to inspect",
         [row["algorithm"] for row in report["algorithms"]],
-        key="reliability_bias_algorithm",
+        key="reliability_delivery_algorithm",
     )
     row = next(item for item in report["algorithms"] if item["algorithm"] == choice)
     st.caption(
-        f"These figures use the {report['episodes']} evaluation episodes "
-        f"of trial {row['trial']}, training seed {row['run_seed']}."
+        f"Evaluation shown · {report['episodes']} episodes · Trial {row['trial']} "
+        f"· Training seed {row['run_seed']}"
     )
-    with st.container(horizontal=True):
-        for robot in row["robots"]:
-            st.metric(robot["robot"], f"{robot['average_deliveries']:.2f}", help="Average deliveries", border=True)
-        st.metric("Failed pickups", f"{row['failed_pickups']}", border=True)
-        st.metric("Wasted toggles", f"{row['wasted_toggles']}", border=True)
-    left, right = st.columns(2)
-    with left:
-        st.markdown("**Deliveries by shelf region**")
-        st.dataframe(pd.DataFrame(row["regions"]), hide_index=True, width="stretch")
-    with right:
-        st.markdown("**Deliveries by requested shelf**")
-        st.dataframe(pd.DataFrame(row["shelves"]), hide_index=True, width="stretch")
-    for note in row["remarks"]:
-        if "Toggle was used" in note or "average deliveries were" in note or "delivered more" in note or "No robot" in note or "same amount" in note:
-            st.write(note)
 
+    _show_robots(row["robots"])
+    _show_regions(row["regions"])
 
-def _show_adaptation(report):
-    st.subheader("What happens after the request changes?")
-    st.write(
-        "A new request is issued only when a delivery replaces a shelf. "
-        "Steps from that change to the next delivery are the adaptation time. "
-        "Each row is that algorithm's best tuned checkpoint."
-    )
-    frame = pd.DataFrame(
-        [
-            {
-                "Algorithm": row["algorithm"],
-                "Deliveries before the change": row["adaptation"]["deliveries_before_change_mean"],
-                "Deliveries after the change": row["adaptation"]["deliveries_after_change_mean"],
-                "Queue changes": row["adaptation"]["changes"],
-                "Steps to the next delivery": row["adaptation"]["mean_steps_to_next_delivery"],
-            }
-            for row in report["algorithms"]
-        ]
-    )
-    st.dataframe(
-        frame,
-        hide_index=True,
-        width="stretch",
-        column_config={
-            "Deliveries before the change": st.column_config.NumberColumn(format="%.2f"),
-            "Deliveries after the change": st.column_config.NumberColumn(format="%.2f"),
-            "Steps to the next delivery": st.column_config.NumberColumn(format="%.1f"),
-        },
-    )
-    with st.expander("How to read a row with no queue change"):
-        for row in report["algorithms"]:
-            for note in row["remarks"]:
-                if "queue" in note.lower() or "steps from a change" in note.lower():
-                    st.write(f"**{row['algorithm']}.** {note}")
-
-
-_PROBLEM_LABEL = {
-    "no_delivery": "No delivery",
-    "blocked_forward": "Blocked forwards",
-}
-
-
-def _show_loop(reports):
-    st.subheader("Can training, scoring, and a settings change run as one loop?")
-    st.write(
-        f"The loop trains at most {MAX_ROUNDS} times. The first round uses the "
-        "selected tuned settings. It stops earlier when a new round does not "
-        "raise the validation mean. The best round is the one that is kept."
-    )
-    for report in reports:
-        with st.container(border=True):
-            st.markdown(f"**{report['algorithm']}**")
-            st.write(report["remark"])
-            frame = pd.DataFrame(
-                [
-                    {
-                        "Round": row["round"],
-                        "Trial": row["trial"],
-                        "Validation reward": row["team_return_mean"],
-                        "Average deliveries": row["deliveries_mean"],
-                        "Blocked forward rate": row["blocked_forward_rate"],
-                        "Problems": ", ".join(_PROBLEM_LABEL.get(name, name) for name in row["problems"]) or "None",
-                    }
-                    for row in report["rounds"]
-                ]
-            )
+    with st.expander("View individual shelves"):
+        shelves = pd.DataFrame(row["shelves"])
+        if shelves.empty:
+            st.info("No shelf-level results are available for this run.")
+        else:
             st.dataframe(
-                frame,
+                shelves.rename(columns={
+                    "shelf": "Shelf", "region": "Region",
+                    "requested": "Requested", "delivered": "Delivered",
+                }),
                 hide_index=True,
                 width="stretch",
-                column_config={
-                    "Validation reward": st.column_config.NumberColumn(format="%.2f"),
-                    "Average deliveries": st.column_config.NumberColumn(format="%.2f"),
-                    "Blocked forward rate": st.column_config.NumberColumn(format="percent"),
-                },
             )
+
+    with st.expander("Check pickup and load actions"):
+        pickups, toggles = st.columns(2)
+        pickups.metric("Failed pickups", row["failed_pickups"], border=True)
+        toggles.metric("Wasted toggles", row["wasted_toggles"], border=True)
+        st.caption(
+            "A failed pickup is a load action by an empty robot that picks up no shelf. "
+            "A wasted toggle is a load action that leaves the robot's load unchanged. "
+            "A failed pickup can count in both totals."
+        )
+        for note in row["remarks"]:
+            if "Toggle was used" in note:
+                st.write(note)
 
 
 with st.container(border=True):
-    st.markdown("**Check reliability beyond the single held-out average**")
+    st.subheader("Where does delivery performance vary?")
     st.write(
-        "These checks use each algorithm's best tuned checkpoint: the training "
-        "seed with the highest validation return inside the selected trial. "
-        "They add a confidence interval, other warehouse layouts, "
-        "a robot and shelf comparison, a request-change timer, and a training "
-        "loop that starts from those tuned settings and is not allowed to "
-        "run without a limit."
+        "Choose an algorithm to see how its two robots performed, which warehouse "
+        "regions had lower delivery rates, and whether pickup or load actions failed."
     )
 
-section = st.segmented_control(
-    "Which check?",
-    ["Bootstrap", "Other warehouses", "Bias", "Adaptation", "Automated loop"],
-    default="Bootstrap",
-    key="reliability_section",
-    required=True,
-    width="stretch",
-)
-
-if section == "Bootstrap":
-    report = _bootstrap()
-    if report is None:
-        _missing("python -m analysis.bootstrap")
-    else:
-        _show_bootstrap(report)
-elif section == "Other warehouses":
-    report = _conditions()
-    if report is None:
-        _missing("python -m analysis.conditions")
-    else:
-        _show_conditions(report)
-elif section == "Bias":
-    report = _behaviour()
-    if report is None:
-        _missing("python -m analysis.behaviour")
-    else:
-        _show_bias(report)
-elif section == "Adaptation":
-    report = _behaviour()
-    if report is None:
-        _missing("python -m analysis.behaviour")
-    else:
-        _show_adaptation(report)
+report = _behaviour()
+if report and report["algorithms"]:
+    _show_delivery_balance(report)
+    _show_delivery_gap(report)
 else:
-    reports = _loops()
-    if not reports:
-        _missing("python -m analysis.auto_refine --algorithm qlearning")
-    else:
-        _show_loop(reports)
-
-with st.expander("Where the episode seeds come from"):
-    st.write(
-        f"Bootstrap uses {EPISODES} episodes starting at seed 3,000,000, "
-        f"redrawn {REPLICATES:,} times. Each algorithm plays its tuned checkpoint."
-    )
-    st.write(
-        "Bias and adaptation use the evaluation seeds starting at 10,000,000, "
-        "played by those same tuned checkpoints."
-    )
-    st.write(
-        "Transfer episodes start at 6,000,000 and use the tuned weights. "
-        "A retrained table uses the tuned step size and exploration, trains from "
-        "seed 4,000,000, and is scored from seed 5,000,000. The automated loop "
-        "starts from the selected trial and that trial's best training seed, "
-        "then scores the validation seeds starting at 2,000,000."
-    )
+    st.info("No delivery balance report has been saved yet.")
+    st.caption("Run this command from the project folder to generate the report.")
+    st.code("python -m analysis.behaviour", language="bash")

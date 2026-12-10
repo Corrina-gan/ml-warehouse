@@ -4,8 +4,8 @@ import time
 
 import streamlit as st
 
-from app_pages.results_data import best_saved_policy, build_report
 from app_pages.warehouse_view import (
+    ALGORITHMS,
     LEGEND,
     PLAYBACK,
     SEND_PAUSE,
@@ -14,17 +14,18 @@ from app_pages.warehouse_view import (
     _count_text,
     _frame_caption,
     _image_html,
+    _load_agent,
     _refresh,
     _robot_status,
     _score_so_far,
     record_episode,
     render,
 )
-from environment.config import MAX_STEPS, NOOP
+from environment.config import MAX_STEPS
 from shared.chosen_shelf import play_shelf_plan
-from shared.shelf_catalog import parse_shelf_code, read_shelves, shelf_code
+from shared.shelf_catalog import read_shelves
 
-CHOICES = ("Best", "Q-learning", "SARSA", "REINFORCE", "PPO")
+MAX_SHELVES_PER_ROBOT = 10
 
 
 def show_shelf_request():
@@ -34,7 +35,12 @@ def show_shelf_request():
     st.session_state.setdefault("shelf_playing", False)
     st.session_state.setdefault("shelf_request_error", "")
     st.session_state.setdefault("shelf_request_choice", "No")
+    st.session_state.setdefault("shelf_which_robot", "Robot 1")
     st.session_state.setdefault("shelf_assignments", None)
+    st.session_state.setdefault("shelf_speed", "Normal")
+    st.session_state.setdefault("shelf_episode_seed", 0)
+    if st.session_state.get("shelf_algorithm") not in ALGORITHMS:
+        st.session_state["shelf_algorithm"] = ALGORITHMS[0]
 
     catalog = _catalog()
     requesting = st.session_state["shelf_request_choice"] == "Yes"
@@ -43,17 +49,17 @@ def show_shelf_request():
         algorithm_col, speed_col, seed_col = st.columns([4, 2, 1.5])
         with algorithm_col:
             st.segmented_control(
-                "Algorithm", CHOICES, default="Best", key="shelf_algorithm",
-                width="stretch", on_change=_reset_playback,
+                "Algorithm", ALGORITHMS, required=True, key="shelf_algorithm",
+                width="stretch", on_change=_reset_algorithm_settings,
             )
         with speed_col:
             st.segmented_control(
-                "Playback speed", SPEEDS, default="Normal", key="shelf_speed", width="stretch",
+                "Playback speed", SPEEDS, key="shelf_speed", width="stretch",
                 help="Changes how fast the replay runs on screen.",
             )
         with seed_col:
             st.number_input(
-                "Episode seed", min_value=0, max_value=99, value=0, key="shelf_episode_seed",
+                "Episode seed", min_value=0, max_value=99, key="shelf_episode_seed",
                 on_change=_reset_playback,
                 help=(
                     "Places the two robots. The shelf IDs do not change with the seed."
@@ -63,14 +69,14 @@ def show_shelf_request():
             )
 
     st.html(LEGEND)
-    picker, arena = st.columns([2, 3])
+    picker, arena = st.columns(2, border=True)
     with picker, st.container(border=True):
         st.markdown("**Target shelf request**")
         st.segmented_control(
             "Do you want to request shelves?",
             ["No", "Yes"],
             key="shelf_request_choice",
-            default="No",
+            required=True,
             width="stretch",
             on_change=_request_choice_changed,
         )
@@ -92,20 +98,33 @@ def show_shelf_request():
         return
 
     if not st.session_state["shelf_submitted"]:
-        with arena, st.container(border=True):
+        with arena:
             st.markdown("**Delivery arena**")
             st.info(
-                "Choose the shelf IDs, then click Request these shelves. Press Play to watch.",
+                "Choose the shelf IDs, then click Request shelves. Press Play to watch.",
                 icon=":material/info:",
             )
         return
 
     assignments = tuple(tuple(group) for group in st.session_state["shelf_assignments"])
     episode_seed = int(st.session_state["shelf_episode_seed"])
+    algorithm = st.session_state["shelf_algorithm"]
+    checkpoint = _checkpoint(algorithm)
+    if checkpoint is None:
+        st.info(f"{algorithm} has no saved policy for this request.")
+        return
+    _, weights_path, _ = checkpoint
     try:
-        episode = _record(assignments, episode_seed)
+        episode = _record_request_replay(
+            assignments, episode_seed, algorithm, str(weights_path), weights_path.stat().st_mtime_ns,
+        )
     except ValueError as exc:
         st.error(str(exc))
+        return
+    except ModuleNotFoundError as exc:
+        if exc.name != "torch":
+            raise
+        st.error(f"{algorithm} needs PyTorch in the environment that runs this app.")
         return
 
     with picker, st.container(border=True):
@@ -127,140 +146,68 @@ def _clear_request():
     _reset_playback()
 
 
+def _reset_algorithm_settings():
+    st.session_state["shelf_speed"] = "Normal"
+    st.session_state["shelf_episode_seed"] = 0
+    st.session_state["shelf_request_choice"] = "No"
+    st.session_state["shelf_which_robot"] = "Robot 1"
+    st.session_state["shelf_selection_1"] = []
+    st.session_state["shelf_selection_2"] = []
+    _clear_request()
+
+
 def _request_form(catalog):
-    """Robot, shelf count, and the pill picker, all in the request box."""
-    shelf_count = len(catalog)
+    """Choose the shelves for each active robot."""
     which = st.segmented_control(
         "Which robot should do the transport?",
         ["Robot 1", "Robot 2", "Both"],
-        default="Robot 1",
         key="shelf_which_robot",
         required=True,
         width="stretch",
         on_change=_clear_request,
     )
-    if which == "Robot 2":
-        st.number_input(
-            "How many shelves should robot 2 carry?",
-            min_value=1, max_value=shelf_count, value=1, step=1, key="shelf_count_2",
-            on_change=_clear_request,
-        )
-        st.caption("Robot 1 stays where it is.")
-        counts = (0, int(st.session_state["shelf_count_2"]))
-    elif which == "Both":
-        st.number_input(
-            "How many shelves should robot 1 carry?",
-            min_value=1, max_value=shelf_count, value=1, step=1, key="shelf_count_1",
-            on_change=_clear_request,
-        )
-        st.number_input(
-            "How many shelves should robot 2 carry?",
-            min_value=1, max_value=shelf_count, value=1, step=1, key="shelf_count_2",
-            on_change=_clear_request,
-        )
-        st.caption("Choose a different shelf ID for each robot.")
-        counts = (int(st.session_state["shelf_count_1"]), int(st.session_state["shelf_count_2"]))
-    else:
-        st.number_input(
-            "How many shelves should robot 1 carry?",
-            min_value=1, max_value=shelf_count, value=1, step=1, key="shelf_count_1",
-            on_change=_clear_request,
-        )
-        st.caption("Robot 2 stays where it is. Robot 1 can carry more than one shelf ID.")
-        counts = (int(st.session_state["shelf_count_1"]), 0)
-    if sum(counts) > shelf_count:
-        st.error(f"The two robots together can request at most {shelf_count} different shelves.")
-        return
-    _shelf_pickers(catalog, counts)
-
-
-def _shelf_pickers(catalog, counts):
-    """The same shelf grid as before, once for every shelf a robot will carry."""
-    by_code = {row["code"]: row for row in catalog}
     options = [row["code"] for row in catalog]
-    valid_ids = {row["id"] for row in catalog}
-    last_code = catalog[-1]["code"] if catalog else "S000"
-    labels = ("Robot 1", "Robot 2")
-    slot = 0
-    st.caption("Select or type a shelf ID, then click Request these shelves.")
-    for robot, count in enumerate(counts):
-        if count == 0:
-            continue
-        st.markdown(f"**{labels[robot]}**")
-        for index in range(count):
-            text_key = f"shelf_text_{robot}_{index}"
-            pill_key = f"shelf_pills_{robot}_{index}"
-            if text_key not in st.session_state:
-                st.session_state[text_key] = catalog[slot]["code"]
-            if pill_key not in st.session_state:
-                st.session_state[pill_key] = _accepted_code(st.session_state[text_key], valid_ids)
-            if count > 1:
-                st.caption(f"Shelf {index + 1}")
-            st.pills(
-                f"Pick a shelf for {labels[robot]} {index + 1}",
+    active = (which != "Robot 2", which != "Robot 1")
+    for index, enabled in enumerate(active, start=1):
+        if enabled:
+            st.multiselect(
+                f"Robot {index} shelf IDs",
                 options,
-                key=pill_key,
-                selection_mode="single",
-                label_visibility="collapsed",
-                on_change=_pick_slot,
-                args=(robot, index),
+                key=f"shelf_selection_{index}",
+                placeholder="Search or select shelf IDs",
+                help=f"Select up to {MAX_SHELVES_PER_ROBOT} shelves for this robot.",
+                on_change=_clear_request,
             )
-            entered = st.text_input(
-                "Shelf ID",
-                key=text_key,
-                placeholder="S001",
-                on_change=_sync_slot,
-                args=(robot, index, valid_ids),
-                help=f"IDs on this grid run from S001 to {last_code}. S001, s001, and 1 are the same shelf.",
-            )
-            selected_code = _accepted_code(entered, valid_ids)
-            selected = by_code.get(selected_code)
-            if selected:
-                st.caption(f"{selected_code} · Column {selected['column']}, row {selected['row']}")
-            slot += 1
-    label = "Request this shelf" if sum(counts) == 1 else "Request these shelves"
+
     st.button(
-        label,
+        "Request shelves",
         type="primary",
         icon=":material/inventory_2:",
         width="stretch",
         on_click=_submit_plan,
-        args=(counts, valid_ids, last_code),
+        args=(active,),
         key="shelf_submit",
     )
-    error = st.session_state.get("shelf_request_error") or ""
-    if error:
-        st.error(error)
+    if st.session_state["shelf_request_error"]:
+        st.error(st.session_state["shelf_request_error"])
 
 
-def _pick_slot(robot, index):
-    code = st.session_state.get(f"shelf_pills_{robot}_{index}")
-    if code:
-        st.session_state[f"shelf_text_{robot}_{index}"] = code
-
-
-def _sync_slot(robot, index, valid_ids):
-    st.session_state[f"shelf_pills_{robot}_{index}"] = _accepted_code(
-        st.session_state.get(f"shelf_text_{robot}_{index}", ""), valid_ids,
+def _submit_plan(active):
+    chosen = tuple(
+        tuple(st.session_state.get(f"shelf_selection_{index}", ())) if enabled else ()
+        for index, enabled in enumerate(active, start=1)
     )
-
-
-def _submit_plan(counts, valid_ids, last_code):
-    chosen = []
-    for robot, count in enumerate(counts):
-        group = []
-        for index in range(count):
-            entered = st.session_state.get(f"shelf_text_{robot}_{index}", "")
-            code = _accepted_code(entered, valid_ids)
-            if code is None:
-                st.session_state["shelf_request_error"] = (
-                    f"Enter a shelf ID from S001 to {last_code}. {entered!r} is not one of them."
-                )
-                return
-            group.append(code)
-        chosen.append(tuple(group))
-    flat = [code for group in chosen for code in group]
-    if len(flat) != len(set(flat)):
+    for index, group in enumerate(chosen, start=1):
+        if len(group) > MAX_SHELVES_PER_ROBOT:
+            st.session_state["shelf_request_error"] = (
+                f"Robot {index} can request up to {MAX_SHELVES_PER_ROBOT} shelves. "
+                "Remove shelves to continue."
+            )
+            return
+    if any(enabled and not group for enabled, group in zip(active, chosen)):
+        st.session_state["shelf_request_error"] = "Select at least one shelf for each active robot."
+        return
+    if set(chosen[0]).intersection(chosen[1]):
         st.session_state["shelf_request_error"] = "Each shelf ID can only be given to one robot."
         return
     st.session_state["shelf_request_error"] = ""
@@ -269,69 +216,61 @@ def _submit_plan(counts, valid_ids, last_code):
     _reset_playback()
 
 
-def _accepted_code(text, valid_ids):
-    number = parse_shelf_code(text)
-    if number is None or number not in valid_ids:
-        return None
-    return shelf_code(number)
-
-
-def _resolve(choice):
-    if choice != "Best":
-        return choice, None
-    best = best_saved_policy(_evaluation())
-    if best is None:
-        return None, None
-    return best["name"], best
-
-
-def _best_caption(best):
-    names = best["tied"]
-    if len(names) == 1:
-        sentence = (
-            f"Best is {best['name']}. Its mean team return on the saved evaluation "
-            f"is {best['mean_return']:.2f}, with a success rate of {best['success_rate']:.0%}."
-        )
-    else:
-        listed = ", ".join(names)
-        sentence = (
-            f"{listed} share the highest mean team return of {best['mean_return']:.2f}. "
-            f"The controller uses {best['name']}."
-        )
-    st.caption(sentence + " The saved weights are only read.")
-
-
-@st.cache_data(show_spinner=False, max_entries=2)
-def _evaluation():
-    return build_report()
-
-
 @st.cache_data(show_spinner=False, max_entries=2)
 def _catalog():
     return read_shelves()
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
-def _record(assignments, seed):
-    return play_shelf_plan(lambda _observations: (NOOP, NOOP), assignments, seed)
+def _record_request_replay(assignments, seed, algorithm, weights_path, weights_mtime):
+    # The modification time is part of the replay cache key.
+    agent = _load_agent(algorithm, weights_path)
+    return play_shelf_plan(agent.act_greedy, assignments, seed)
 
 
-def _outcome(episode, episode_seed):
-    status = "Delivered" if episode["delivered"] else "Not delivered"
+def _outcome(episode, episode_seed, policy_note=None):
+    assignments = episode.get("assignments")
+    if assignments is None:
+        frames = episode["frames"]
+        steps = len(frames) - 1
+        reward, pickups, delivered_count = _score_so_far(episode, steps)
+        requested_count = delivered_count + sum(shelf["requested"] for shelf in frames[-1]["shelves"])
+        delivered_by_robot = [0] * len(frames[0]["agents"])
+        for frame in frames[1:]:
+            for index, amount in enumerate(frame["rewards"]):
+                delivered_by_robot[index] += int(amount > 0)
+        status = "Episode complete"
+    else:
+        steps = episode["steps"]
+        reward = episode["reward"]
+        requested_count = episode["requested_count"]
+        delivered_count = episode["delivered_count"]
+        delivered_by_robot = episode["delivered_by_robot"]
+        status = "Delivered" if episode["delivered"] else "Not delivered"
+
     st.markdown("**Final result for this attempt**")
     left, right = st.columns(2)
-    left.metric("Shelves requested", episode["requested_count"], border=True)
-    right.metric("Shelves delivered", episode["delivered_count"], border=True)
+    left.metric("Shelves requested", requested_count, border=True)
+    right.metric("Shelves delivered", delivered_count, border=True)
+    for index, (column, delivered) in enumerate(zip((left, right), delivered_by_robot)):
+        value = delivered if assignments is None else f"{delivered} of {len(assignments[index])}"
+        column.metric(f"Robot {index + 1} delivered", value, border=True)
     left.metric("Result", status, border=True)
-    right.metric("Steps", episode["steps"], border=True)
-    left.metric("Reward", _count_text(episode["reward"]), border=True)
-    st.caption(_assignment_sentence(episode))
+    right.metric("Steps", steps, border=True)
+    left.metric("Reward", _count_text(reward), border=True)
+    if assignments is None:
+        right.metric("Pickups", pickups, border=True)
+        st.caption("The warehouse adds a new random request after each delivery.")
+    else:
+        st.caption(_assignment_sentence(episode))
+        st.caption(f"Simulation runtime {_seconds(episode['seconds'])}.")
     st.caption(
-        "The saved greedy policy chooses every action. No path helper is added."
+        "The saved policy drives the robots. A robot that stalls follows an open path."
     )
-    st.caption(f"Simulation runtime {_seconds(episode['seconds'])}.")
     with st.expander("Run details"):
         st.caption(f"Episode seed {episode_seed} · Step limit {MAX_STEPS}")
+        if policy_note:
+            st.caption(policy_note)
 
 
 def _assignment_sentence(episode):
@@ -414,7 +353,7 @@ def _arena(arena, episode):
     st.session_state["shelf_step"] = min(int(st.session_state["shelf_step"]), length)
     playing = st.session_state["shelf_playing"]
     step_now = int(st.session_state["shelf_step"])
-    with arena, st.container(border=True):
+    with arena:
         with st.container(horizontal=True):
             st.button(
                 "Play",
@@ -454,11 +393,7 @@ def _arena(arena, episode):
 
 def _play_random(picker, arena):
     """Trained robots on the warehouse's own random shelf requests."""
-    choice = st.session_state["shelf_algorithm"]
-    algorithm, best = _resolve(choice)
-    if algorithm is None:
-        st.info("Best needs a saved evaluation, and none was found.", icon=":material/info:")
-        return
+    algorithm = st.session_state["shelf_algorithm"]
     checkpoint = _checkpoint(algorithm)
     if checkpoint is None:
         st.info(
@@ -466,7 +401,7 @@ def _play_random(picker, arena):
             icon=":material/info:",
         )
         return
-    training_seed, weights_path, policy_note = checkpoint
+    _, weights_path, policy_note = checkpoint
     episode_seed = int(st.session_state["shelf_episode_seed"])
     try:
         episode = record_episode(
@@ -477,18 +412,8 @@ def _play_random(picker, arena):
             raise
         st.error(f"{algorithm} needs PyTorch in the environment that runs this app.")
         return
-    if best is not None:
-        with arena:
-            _best_caption(best)
-    reward, pickups, deliveries = _score_so_far(episode, len(episode["frames"]) - 1)
     with picker, st.container(border=True):
-        st.markdown("**Random requests**")
-        st.caption(
-            f"{algorithm} plays the shelves the warehouse drew. "
-            f"Pickups: {pickups}. Deliveries: {deliveries}. Reward: {_count_text(reward)}."
-        )
-        st.caption(policy_note)
-        st.caption(f"Training seed {training_seed} · Episode seed {episode_seed}.")
+        _outcome(episode, episode_seed, policy_note)
     _arena(arena, episode)
 
 
@@ -515,12 +440,10 @@ def _draw(episode, steps=0, seconds=0.0):
         title = "Random requests"
     st.markdown("**Delivery arena**")
     st.caption(caption)
-    st.html(
-        _image_html(
-            render(episode["layout"], frame, episode["frames"][:step], steps, seconds),
-            title,
-        )
-    )
+    drawing = render(episode["layout"], frame, episode["frames"][:step], steps, seconds)
+    if requested:
+        drawing = f'<div style="--wv-grid-width: 42rem">{drawing}</div>'
+    st.html(_image_html(drawing, title))
     st.html(_robot_status(frame))
     with st.expander("Robot actions and positions"):
         st.caption(_frame_caption(frame))

@@ -4,8 +4,17 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from app_pages.results_data import MOVING_AVERAGE, build_report, judgments
-from environment.config import ENV_ID, TOTAL_ENV_STEPS
+from app_pages.results_data import (
+    COMPARISON_METRICS,
+    MOVING_AVERAGE,
+    build_report,
+    judgments,
+    load_official_comparisons,
+    load_official_learning_curves,
+    measure_action_counts,
+    measure_untrained_deliveries,
+)
+from environment.config import ACTION_NAMES, ENV_ID, TOTAL_ENV_STEPS
 
 CHART_ORDER = ["Q-learning", "SARSA", "REINFORCE", "PPO", "Random"]
 CHART_COLORS = {
@@ -33,7 +42,130 @@ with st.container(border=True):
     )
 
 
+_action_counts = st.cache_data(show_spinner="Measuring policy actions", max_entries=16)(
+    measure_action_counts
+)
+_untrained_deliveries = st.cache_data(show_spinner="Evaluating the untrained policy", max_entries=16)(
+    measure_untrained_deliveries
+)
+
+
+def _before_after_section(runs):
+    if not runs:
+        st.info("A saved tuned result is needed for this comparison.")
+        return
+
+    st.caption(
+        "Average shelves delivered by both robots per validation episode. "
+        "Each pair uses the same episode seeds. Before training samples the untrained policy. "
+        "After training uses the saved greedy evaluation."
+    )
+    stages = ["Before training", "After training"]
+    rows = []
+    for run in runs:
+        before = _untrained_deliveries(run["name"], run["run_seed"], tuple(run["eval_seeds"]))
+        if before is None:
+            st.caption(f"No comparable delivery count for {run['name']}.")
+            continue
+        for stage, deliveries in zip(stages, (before, run["mean_deliveries"])):
+            rows.append({
+                "Algorithm": run["name"],
+                "Stage": stage,
+                "Average deliveries": deliveries,
+                "Episodes": run["episode_count"],
+            })
+    if not rows:
+        return
+
+    frame = pd.DataFrame(rows)
+    top = max(1.0, frame["Average deliveries"].max()) * 1.16
+    base = alt.Chart(frame).encode(
+        x=alt.X("Algorithm:N", sort=CHART_ORDER, title=None, axis=alt.Axis(labelAngle=0, labelFontSize=13)),
+        xOffset=alt.XOffset("Stage:N", sort=stages),
+        y=alt.Y("Average deliveries:Q", title="Average shelves delivered", scale=alt.Scale(domain=[0, top])),
+    )
+    bars = base.mark_bar(cornerRadiusEnd=5).encode(
+        color=alt.Color(
+            "Stage:N",
+            scale=alt.Scale(domain=stages, range=["#94A3B8", "#2563A6"]),
+            legend=alt.Legend(orient="top", title=None, labelFontSize=13),
+        ),
+        tooltip=["Algorithm:N", "Stage:N", alt.Tooltip("Average deliveries:Q", format=".2f"), "Episodes:Q"],
+    )
+    labels = base.mark_text(dy=-10, fontSize=14, fontWeight="bold").encode(
+        text=alt.Text("Average deliveries:Q", format=".1f"),
+    )
+    st.altair_chart((bars + labels).properties(height=380), width="stretch")
+
+
+def _action_distribution():
+    from analysis.tune import VALIDATION_SEEDS
+    from app_pages.warehouse_view import _checkpoint
+
+    st.caption(
+        f"Greedy actions selected by both robots across {len(VALIDATION_SEEDS)} shared validation "
+        "episodes per policy. Counts include actions the simulator later blocks."
+    )
+    rows = []
+    missing = []
+    for algorithm in CHART_ORDER[:-1]:
+        checkpoint = _checkpoint(algorithm)
+        if checkpoint is None:
+            missing.append(algorithm)
+            continue
+        _, path, note = checkpoint
+        counts = _action_counts(algorithm, str(path), path.stat().st_mtime_ns, VALIDATION_SEEDS)
+        total = sum(counts)
+        for index, (action, count) in enumerate(zip(ACTION_NAMES, counts)):
+            rows.append({
+                "Algorithm": algorithm,
+                "Action": action,
+                "Count": count,
+                "Share": count / total,
+                "Order": index,
+                "Checkpoint": note,
+            })
+    if not rows:
+        st.info("Action counts are available once there is a saved policy to replay.")
+        return
+    if missing:
+        st.caption(f"No saved policy for {', '.join(missing)}.")
+
+    chart = alt.Chart(pd.DataFrame(rows)).mark_bar(size=34).encode(
+        y=alt.Y(
+            "Algorithm:N",
+            sort=CHART_ORDER,
+            title=None,
+            axis=alt.Axis(labelOverlap=False, labelFontSize=15, labelPadding=10),
+        ),
+        x=alt.X(
+            "Share:Q",
+            stack="zero",
+            scale=alt.Scale(domain=[0, 1]),
+            axis=alt.Axis(format="%", values=[0, 0.2, 0.4, 0.6, 0.8, 1], labelFontSize=13, titleFontSize=14),
+            title="Share of actions",
+        ),
+        color=alt.Color(
+            "Action:N",
+            sort=list(ACTION_NAMES),
+            scale=alt.Scale(
+                domain=list(ACTION_NAMES),
+                range=["#9CA3AF", "#4C78A8", "#72B7B2", "#F58518", "#E45756", "#54A24B"],
+            ),
+            legend=alt.Legend(orient="bottom", title=None, columns=3, labelFontSize=13, symbolSize=130),
+        ),
+        order=alt.Order("Order:Q"),
+        tooltip=[
+            "Algorithm:N", "Action:N", alt.Tooltip("Count:Q", format=","),
+            alt.Tooltip("Share:Q", format=".1%"), "Checkpoint:N",
+        ],
+    ).properties(height=360)
+    st.altair_chart(chart, width="stretch")
+
+
 def _training_section(runs):
+    with st.expander("Held-out evaluation learning curves"):
+        _official_learning_curves()
     curves = [item for item in runs if item["training"] is not None and len(item["training"])]
     st.subheader("How did reward change during training?")
     st.caption(
@@ -42,8 +174,8 @@ def _training_section(runs):
     )
     if not curves:
         st.info(
-            "No tuned checkpoint has a training log yet. Reward, the moving average, and the "
-            "policy and value losses appear here when a 100,000-step log is saved.",
+            "No tuned checkpoint has a training log yet. Reward and training signals appear "
+            "here when a 100,000-step log is saved.",
             icon=":material/info:",
         )
         return
@@ -58,68 +190,150 @@ def _training_section(runs):
                 "moving_average": "Moving average",
             }
         )
+        spread = reward.groupby("Algorithm")["Team reward"].transform(
+            lambda series: series.rolling(MOVING_AVERAGE, min_periods=1).std(ddof=0)
+        )
+        reward["Lower reward"] = reward["Moving average"] - spread
+        reward["Upper reward"] = reward["Moving average"] + spread
         present = [name for name in CHART_ORDER if name in set(reward["Algorithm"])]
         color = alt.Color(
             "Algorithm:N",
             sort=present,
             scale=_color_scale(present),
-            legend=None if len(present) == 1 else alt.Legend(title=None),
+            legend=None if len(present) == 1 else alt.Legend(title=None, symbolType="stroke"),
         )
-        raw = (
-            alt.Chart(reward)
-            .mark_circle(size=28, opacity=0.45)
-            .encode(
-                x=alt.X("Environment steps:Q", title="Environment steps"),
-                y=alt.Y("Team reward:Q", title="Mean team reward per rollout"),
-                color=color,
-                tooltip=[
-                    alt.Tooltip("Algorithm:N", title="Algorithm"),
-                    alt.Tooltip("Environment steps:Q", title="Environment steps", format=","),
-                    alt.Tooltip("Team reward:Q", title="Mean team reward", format=".2f"),
-                    alt.Tooltip("Moving average:Q", title=f"{MOVING_AVERAGE}-rollout average", format=".2f"),
-                ],
-            )
+        base = alt.Chart(reward).encode(x="Environment steps:Q", color=color)
+        band = base.mark_area(opacity=0.18).encode(
+            y=alt.Y("Lower reward:Q", title="Mean team reward per rollout", stack=None),
+            y2="Upper reward:Q",
         )
-        average = alt.Chart(reward).mark_line().encode(
-            x="Environment steps:Q",
-            y=alt.Y("Moving average:Q"),
-            color=color,
+        average = base.mark_line(strokeWidth=2, point="transparent").encode(
+            y=alt.Y("Moving average:Q", title="Mean team reward per rollout"),
+            tooltip=[
+                "Algorithm:N",
+                alt.Tooltip("Environment steps:Q", format=","),
+                alt.Tooltip("Team reward:Q", title="Mean team reward", format=".2f"),
+                alt.Tooltip("Moving average:Q", title=f"{MOVING_AVERAGE}-rollout average", format=".2f"),
+            ],
         )
-        st.altair_chart((raw + average).properties(height=280), width="stretch")
+        st.altair_chart((band + average).properties(height=280), width="stretch")
         st.caption(
-            "Each point is the team reward of that algorithm's best tuned checkpoint. "
-            f"The line is a {MOVING_AVERAGE}-rollout moving average. "
+            "The chart uses the training log for each algorithm's best tuned checkpoint. "
+            f"Each line shows a {MOVING_AVERAGE}-rollout moving average. The shaded band extends "
+            "one standard deviation above and below that average, using the same rollouts. "
             + _reward_caption(curves)
         )
 
-    loss_frame = _loss_frame(frame)
-    if loss_frame is None:
+    with st.expander("Technical details: training signals"):
+        st.subheader("Training signals over time")
+        st.caption("Each point is a logged training value at a 10,000-step milestone in the best tuned run.")
+        panels = [
+            ("mean_abs_td", "Mean absolute TD error", ["Q-learning", "SARSA"], ["#142958", "#42B4E1"]),
+            ("policy_loss", "Policy loss", ["REINFORCE", "PPO"], ["#661842", "#F09B40"]),
+        ]
+        for column, (field, title, algorithms, colors) in zip(st.columns(2), panels):
+            with column:
+                st.markdown(f"**{' and '.join(algorithms)}**")
+                chart = _training_signal_chart(frame, field, title, algorithms, colors)
+                if chart is None:
+                    st.info(f"No {title.lower()} values were logged at these milestones.")
+                else:
+                    st.altair_chart(chart, width="stretch")
+        st.caption(
+            "These signals show how learning updates change over time. "
+            "Use evaluated deliveries and success rate to judge how well the robots perform."
+        )
+
+
+def _official_learning_curves():
+    frame = load_official_learning_curves()
+    if frame.empty:
+        st.info("No official evaluation logs are available.")
         return
-    loss_charts = [
-        ("Policy loss", "Policy loss") if "Policy loss" in loss_frame.columns else None,
-        ("Value loss", "Value loss") if "Value loss" in loss_frame.columns else None,
-    ]
-    loss_charts = [item for item in loss_charts if item is not None]
-    if loss_charts:
-        with st.expander("Technical details: policy and value loss"):
-            columns = st.columns(len(loss_charts))
-            for column, (title, field) in zip(columns, loss_charts):
-                with column:
-                    st.markdown(f"**{title}**")
-                    series = loss_frame[["Environment steps", field, "Algorithm"]]
-                    single = series["Algorithm"].nunique() == 1
-                    st.line_chart(
-                        series,
-                        x="Environment steps",
-                        y=field,
-                        color=CHART_COLORS[series["Algorithm"].iloc[0]] if single else "Algorithm",
-                        height=260,
-                    )
-            st.caption("Policy loss and value loss are from each algorithm's best tuned checkpoint.")
+    st.caption(
+        "Official runs evaluated during training. Each point averages the saved evaluations at that "
+        "step across available training seeds. Hover to see how many seeds contributed."
+    )
+    chart = alt.Chart(frame).mark_line(point=True).encode(
+        x=alt.X("env_steps:Q", title="Environment steps", axis=alt.Axis(format="~s")),
+        y=alt.Y("Mean team reward:Q", title="Mean held-out reward"),
+        color=alt.Color("Algorithm:N", scale=_color_scale(CHART_ORDER[:-1]), legend=alt.Legend(title=None)),
+        tooltip=[
+            "Algorithm:N", alt.Tooltip("env_steps:Q", title="Environment steps", format=","),
+            alt.Tooltip("Mean team reward:Q", format=".2f"), "Training seeds:Q",
+        ],
+    ).properties(height=320)
+    st.altair_chart(chart, width="stretch")
+
+
+def _comparison_table(scores):
+    rows = []
+    for name, frame in scores.items():
+        metrics = frame.reindex(columns=COMPARISON_METRICS).apply(pd.to_numeric, errors="coerce").mean()
+        rows.append({"Algorithm": name, **metrics.rename(index=COMPARISON_METRICS).to_dict()})
+    return pd.DataFrame(rows)
+
+
+def _show_saved_comparison(frame):
+    reward = "Mean team reward"
+    ranks = frame[reward].rank(method="min", ascending=False)
+    results = ranks.map(lambda rank: "Highest reward" if rank == 1 else f"Rank {int(rank)}", na_action="ignore")
+    frame = frame.assign(Result=results.fillna("No saved reward"))
+    if frame[reward].notna().any():
+        peak = frame[reward].max()
+        leaders = frame.loc[frame[reward].eq(peak), "Algorithm"].tolist()
+        st.write(f"**Highest mean reward** · {', '.join(leaders)} ({peak:.2f})")
+    st.dataframe(
+        frame,
+        hide_index=True,
+        width="stretch",
+        column_config={
+            column: st.column_config.NumberColumn(
+                format="percent" if column in {"Success rate", "Blocked-forward rate"} else "%.3f"
+            )
+            for column in COMPARISON_METRICS.values()
+        },
+    )
+
+
+def _official_and_ensemble_sections():
+    scores, random, ensemble = load_official_comparisons()
+    with st.expander("Official algorithm performance comparison"):
+        st.caption(
+            "Official held-out scores. For trained algorithms, each metric averages the saved "
+            "training-seed rows. Episode reward SD measures variation within evaluation episodes. "
+            "Random uses its single saved baseline evaluation."
+        )
+        _show_saved_comparison(_comparison_table({**scores, "Random": random}))
+
+    with st.expander("Ensemble vs. individual algorithms"):
+        st.caption(
+            "The saved ensemble uses majority voting over official policies. This comparison uses "
+            "the currently saved official scores for training seeds present for every entry."
+        )
+        if ensemble.empty or any("seed" not in frame for frame in [*scores.values(), ensemble]):
+            st.info("Saved ensemble and individual scores with training seed IDs are needed for this comparison.")
+            return
+        matched = set.intersection(*(set(frame["seed"].dropna()) for frame in [*scores.values(), ensemble]))
+        if not matched:
+            st.info("The saved scores have no training seed IDs in common.")
+            return
+        st.caption("Matched training seeds " + ", ".join(map(str, sorted(matched))) + ".")
+        frame = _comparison_table({
+            name: series.loc[series["seed"].isin(matched)]
+            for name, series in {**scores, "Ensemble": ensemble}.items()
+        })
+        _show_saved_comparison(frame)
+        chart = alt.Chart(frame.dropna(subset=["Mean team reward"])).mark_bar().encode(
+            y=alt.Y("Algorithm:N", sort="-x", title=None),
+            x=alt.X("Mean team reward:Q"),
+            color=alt.condition(alt.datum.Algorithm == "Ensemble", alt.value("#D97706"), alt.value("#21867A")),
+            tooltip=["Algorithm:N", alt.Tooltip("Mean team reward:Q", format=".3f")],
+        ).properties(height=250)
+        st.altair_chart(chart, width="stretch")
 
 
 def _metrics_section(runs, random_floor):
-    st.subheader("Compare results after training")
     st.caption(
         "Higher is better in both charts. Random is the untrained policy on the held-out "
         "evaluation seeds. The trained bars use each algorithm's validation episodes."
@@ -153,7 +367,6 @@ def _metrics_section(runs, random_floor):
 
 
 def _more_metrics(runs, random_floor):
-    st.subheader("Training time and reward spread")
     scored = _scored_frame(runs, random_floor)
     if scored.empty:
         st.info("No evaluation results are available yet.")
@@ -189,17 +402,36 @@ def _more_metrics(runs, random_floor):
 
 
 def _seed_section(runs):
-    st.subheader("Performance across training seeds")
     if not runs:
         st.info("No completed runs are available yet.")
         return
-    trials = ", ".join(f"{item['name']} trial {item['trial']}" for item in runs)
+    st.markdown("**Selected checkpoints used in the charts**")
     st.caption(
-        f"The selected trials are {trials}. "
-        "Each trial was trained on seeds 0, 1, and 2. "
-        "The charts use the seed with the highest average reward. "
-        "The other seeds are listed so one strong run is not the only result on the page."
+        "Rows marked Yes in In the charts supply each algorithm's main results. "
+        "The selected checkpoint has the highest average reward within its trial."
     )
+    st.dataframe(pd.DataFrame([
+        {
+            "Algorithm": run["name"],
+            "Selected trial": run["trial"],
+            "Training seed used": run["run_seed"],
+            "Average reward": f"{run['mean_return']:.2f}",
+        }
+        for run in runs
+    ]), hide_index=True, width="stretch", height="content")
+    training_seeds = sorted({
+        int(row["Training seed"]) for run in runs for row in run["seed_rows"]
+    })
+    st.caption(f"Training seeds compared: {', '.join(map(str, training_seeds))}.")
+    evaluation_sets = {tuple(run["eval_seeds"]) for run in runs}
+    if len(evaluation_sets) == 1:
+        seeds = next(iter(evaluation_sets))
+        st.caption(f"Shared validation episode seeds: {', '.join(f'{seed:,}' for seed in seeds)}.")
+    else:
+        for run in runs:
+            seeds = ", ".join(f"{seed:,}" for seed in run["eval_seeds"])
+            st.caption(f"{run['name']} validation episode seeds: {seeds}.")
+    st.markdown("**All training seeds**")
     rows = []
     for item in runs:
         for row in item.get("seed_rows") or []:
@@ -221,42 +453,22 @@ def _seed_section(runs):
 
 
 def _results_table(report):
-    st.subheader("Full results table")
     st.caption(
         "Average deliveries and average environment reward are means over the validation "
         "episodes. Success rate is the share of those episodes with at least one delivery. "
+        "Episode length counts environment steps. Blocked movement rate measures forward or "
+        "backward attempts that leave a robot in the same cell. The saved evaluations do not "
+        "distinguish robot collisions from other causes of blocked movement. "
         "Reward std is the standard deviation of each algorithm's training-seed averages. "
         "A dash means the value is unavailable."
     )
-    rows = []
-    for item in report["algorithms"]:
-        if item["status"] == "official":
-            rows.append(
-                {
-                    "Algorithm": item["name"],
-                    "Average deliveries": f"{item['mean_deliveries']:.2f}",
-                    "Average environment reward": f"{item['mean_return']:.2f}",
-                    "Success rate": f"{item['success_rate']:.0%}",
-                    "Reward std across seeds": _seed_spread_text(item),
-                    "Training time": _time_text(
-                        item["train_seconds"], item.get("train_time_estimated", False)
-                    ),
-                }
-            )
-        else:
-            rows.append(_blank_score_row(item["name"]))
+    rows = [
+        _evaluation_score_row(item) if item["status"] == "official" else _blank_score_row(item["name"])
+        for item in report["algorithms"]
+    ]
     random_floor = report.get("random")
     if random_floor is not None:
-        rows.append(
-            {
-                "Algorithm": "Random",
-                "Average deliveries": f"{random_floor['mean_deliveries']:.2f}",
-                "Average environment reward": f"{random_floor['mean_return']:.2f}",
-                "Success rate": f"{random_floor['success_rate']:.0%}",
-                "Reward std across seeds": "—",
-                "Training time": "—",
-            }
-        )
+        rows.append(_evaluation_score_row(random_floor))
     if not rows:
         st.info("No evaluation results are available yet.")
         return
@@ -264,7 +476,6 @@ def _results_table(report):
 
 
 def _conclusion_section(findings):
-    st.subheader("Overall conclusion")
     st.write(findings["conclusion"])
 
 
@@ -315,7 +526,13 @@ def _spread_frame(runs):
     rows = []
     for item in runs:
         mean = float(item["mean_return"])
-        std = float(item["return_std"])
+        std = item.get("return_std")
+        if std is None:
+            rewards = pd.to_numeric(item["episodes"]["team_return"], errors="coerce").dropna()
+            if rewards.empty:
+                continue
+            std = rewards.std(ddof=0)
+        std = float(std)
         rows.append(
             {
                 "Algorithm": item["name"],
@@ -504,7 +721,7 @@ def _average_seeds(frame):
     """One row per algorithm and step, averaged over the run seeds."""
     metrics = [
         column
-        for column in ("team_reward_sum", "policy_loss", "value_loss")
+        for column in ("team_reward_sum", "mean_abs_td", "policy_loss")
         if column in frame.columns
     ]
     averaged = (
@@ -519,23 +736,46 @@ def _average_seeds(frame):
     return averaged
 
 
-def _loss_frame(frame):
-    if "policy_loss" not in frame.columns and "value_loss" not in frame.columns:
+def _training_signal_chart(frame, field, title, algorithms, colors):
+    if field not in frame:
         return None
-    renamed = frame.rename(
-        columns={
-            "algorithm": "Algorithm",
-            "env_steps": "Environment steps",
-            "policy_loss": "Policy loss",
-            "value_loss": "Value loss",
-        }
+    milestones = range(10_000, TOTAL_ENV_STEPS + 1, 10_000)
+    series = frame.loc[
+        frame["algorithm"].isin(algorithms) & frame["env_steps"].isin(milestones),
+        ["algorithm", "env_steps", field],
+    ].dropna(subset=[field])
+    if series.empty:
+        return None
+
+    present = [name for name in algorithms if name in set(series["algorithm"])]
+    base = alt.Chart(series).encode(
+        x=alt.X(
+            "env_steps:Q", title="Environment steps",
+            axis=alt.Axis(format="~s", values=[10_000, 30_000, 50_000, 70_000, TOTAL_ENV_STEPS]),
+        ),
+        y=alt.Y(f"{field}:Q", title=title, scale=alt.Scale(zero=False)),
+        color=alt.Color(
+            "algorithm:N",
+            scale=alt.Scale(domain=algorithms, range=colors),
+            legend=alt.Legend(title=None, orient="bottom", values=present, labelFontSize=13),
+        ),
+        tooltip=[
+            alt.Tooltip("algorithm:N", title="Algorithm"),
+            alt.Tooltip("env_steps:Q", title="Environment steps", format=","),
+            alt.Tooltip(f"{field}:Q", title=title, format=".6g"),
+        ],
     )
-    columns = ["Environment steps", "Algorithm"]
-    if "Policy loss" in renamed.columns:
-        columns.append("Policy loss")
-    if "Value loss" in renamed.columns:
-        columns.append("Value loss")
-    return renamed[columns]
+    lines = base.mark_line(strokeWidth=3).encode(
+        strokeDash=alt.StrokeDash(
+            "algorithm:N", scale=alt.Scale(domain=algorithms, range=[[1, 0], [7, 4]]), legend=None,
+        ),
+    )
+    points = base.mark_point(filled=True, size=75, opacity=1).encode(
+        shape=alt.Shape(
+            "algorithm:N", scale=alt.Scale(domain=algorithms, range=["circle", "square"]), legend=None,
+        ),
+    )
+    return (lines + points).properties(height=340)
 
 
 def _reward_caption(runs):
@@ -570,12 +810,29 @@ def _seed_spread_text(item):
     return f"{float(pd.Series(means).std(ddof=1)):.2f}"
 
 
+def _evaluation_score_row(item):
+    length = pd.to_numeric(item.get("mean_episode_length"), errors="coerce")
+    blocked = pd.to_numeric(item.get("blocked_forward_rate"), errors="coerce")
+    return {
+        "Algorithm": item["name"],
+        "Average deliveries": f"{item['mean_deliveries']:.2f}",
+        "Average environment reward": f"{item['mean_return']:.2f}",
+        "Success rate": f"{item['success_rate']:.0%}",
+        "Mean episode length (steps)": f"{length:,.1f}" if pd.notna(length) else "—",
+        "Blocked movement rate": f"{blocked:.2%}" if pd.notna(blocked) else "—",
+        "Reward std across seeds": _seed_spread_text(item),
+        "Training time": _time_text(item.get("train_seconds"), item.get("train_time_estimated", False)),
+    }
+
+
 def _blank_score_row(name):
     return {
         "Algorithm": name,
         "Average deliveries": "—",
         "Average environment reward": "—",
         "Success rate": "—",
+        "Mean episode length (steps)": "—",
+        "Blocked movement rate": "—",
         "Reward std across seeds": "—",
         "Training time": "—",
     }
@@ -620,11 +877,29 @@ section = st.segmented_control(
 
 if section == "Overview":
     _evaluation_section(findings)
-    _results_table(report)
-    _metrics_section(official, report["random"])
-    _more_metrics(official, report["random"])
-    _seed_section(official)
-    _conclusion_section(findings)
+    with st.expander("Full results table"):
+        _results_table(report)
+    _official_and_ensemble_sections()
+    with st.expander("Compare results after training"):
+        _metrics_section(official, report["random"])
+    before_after_panel = st.expander(
+        "Before vs. after training", key="results_before_after", on_change="rerun",
+    )
+    if before_after_panel.open:
+        with before_after_panel:
+            _before_after_section(official)
+    with st.expander("Training time and reward spread"):
+        _more_metrics(official, report["random"])
+    action_panel = st.expander(
+        "Action distribution", key="results_action_distribution", on_change="rerun",
+    )
+    if action_panel.open:
+        with action_panel:
+            _action_distribution()
+    with st.expander("Performance across training seeds"):
+        _seed_section(official)
+    with st.expander("Overall conclusion"):
+        _conclusion_section(findings)
 else:
     _training_section(official)
 

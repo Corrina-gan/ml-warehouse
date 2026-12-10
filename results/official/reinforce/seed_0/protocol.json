@@ -9,7 +9,7 @@
   "baseline": "separate value network, same hidden widths as the policy, fitted to the Monte Carlo return. It only reduces variance.",
   "update": "One update per 1 finished episode(s). Each action is weighted by its discounted return minus the baseline. The return is summed to the end of the episode and nothing is bootstrapped. Episodes that delivered nothing do not move the action probabilities. Replay is off, so each episode is used once.",
   "settings": {
-    "gamma": 0.99,
+    "gamma": 0.95,
     "hidden": [
       128,
       128
@@ -39,5 +39,5 @@
   "trained_env_steps": 100000,
   "extended": false,
   "extended_team_return_mean": null,
-  "elapsed_seconds": 461.466
+  "elapsed_seconds": 437.297
 }

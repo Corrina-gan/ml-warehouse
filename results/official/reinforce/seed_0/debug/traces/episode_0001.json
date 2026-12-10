@@ -3,7 +3,7 @@
     "episode": 1,
     "steps": 500,
     "team_reward": 1.0,
-    "shaped_reward": -25.450000000000003,
+    "shaped_reward": -25.450000000000127,
     "deliveries": 1,
     "pickups": 1,
     "pickup_attempts": 1,

@@ -28,14 +28,19 @@ page = st.navigation(
             icon=":material/leaderboard:",
         ),
         st.Page(
-            "app_pages/selection.py",
-            title="Model selection",
-            icon=":material/checklist:",
+            "app_pages/best_algorithm.py",
+            title="Best Algorithm",
+            icon=":material/trophy:",
         ),
         st.Page(
             "app_pages/reliability.py",
             title="Reliability checks",
             icon=":material/fact_check:",
+        ),
+        st.Page(
+            "app_pages/tuning.py",
+            title="Hyperparameter Tuning",
+            icon=":material/tune:",
         ),
     ],
     position="sidebar",

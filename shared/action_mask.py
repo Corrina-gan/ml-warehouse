@@ -25,7 +25,7 @@ from environment.config import (
     TOGGLE_LOAD,
 )
 from shared.observation import REQUESTED_HERE_INDEX
-from shared.task_features import DIAMETER, assign_requests
+from shared.task_features import DIAMETER, _owned_targets, assign_requests
 
 # Same 3x3 layout as the SARSA state key. Ahead of up, down, left, right.
 _AHEAD_CELL = (1, 7, 3, 5)
@@ -135,17 +135,17 @@ def legal_action_ids(observation, rows=GRID_ROWS, cols=GRID_COLS, mask_toggle=Tr
     return legal
 
 
-def empty_shelf_forwards(warehouse):
+def empty_shelf_forwards(warehouse, owned_shelves=None):
     """One flag per robot. True when forward would enter or cross a shelf."""
-    return _empty_shelf_steps(warehouse, reverse=False)
+    return _empty_shelf_steps(warehouse, reverse=False, owned_shelves=owned_shelves)
 
 
-def empty_shelf_backwards(warehouse):
+def empty_shelf_backwards(warehouse, owned_shelves=None):
     """One flag per robot. True when backward would enter or cross a shelf."""
-    return _empty_shelf_steps(warehouse, reverse=True)
+    return _empty_shelf_steps(warehouse, reverse=True, owned_shelves=owned_shelves)
 
 
-def _empty_shelf_steps(warehouse, reverse):
+def _empty_shelf_steps(warehouse, reverse, owned_shelves=None):
     """One flag per robot for a forward or a backward shelf collision.
 
     An empty robot may step from an open cell onto the shelf assigned to it.
@@ -166,7 +166,10 @@ def _empty_shelf_steps(warehouse, reverse):
     )
     positions = tuple((int(agent.x), int(agent.y)) for agent in warehouse.agents)
     carrying = tuple(agent.carrying_shelf is not None for agent in warehouse.agents)
-    assigned = assign_requests(positions, carrying, available)
+    if owned_shelves is None:
+        assigned = assign_requests(positions, carrying, available)
+    else:
+        assigned = _owned_targets(warehouse, owned_shelves)
     flags = []
     rows, cols = warehouse.grid_size
     for index, agent in enumerate(warehouse.agents):

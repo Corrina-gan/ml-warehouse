@@ -1,19 +1,27 @@
 """Show validation trials and held-out scores for saved tuning runs."""
 
 
+
+
+import altair as alt
 import pandas as pd
 import streamlit as st
 
 
+
+
 from analysis.tune import FINAL_EVAL_SEEDS, PROJECT_ROOT, VALIDATION_SEEDS, load_tuning, tuned_winner
-from environment.config import SEEDS, TUNE_ENV_STEPS
+from environment.config import SEEDS
 
 
-FOLDERS = ("results/tuning",)
+
+
+RESULTS_FOLDER = "results/tuning"
 ALGORITHM_ORDER = ("qlearning", "sarsa", "reinforce", "ppo")
 TRIAL_LABELS = {
     "trial": "Trial",
     "team_return_mean": "Average validation reward",
+    "reward_change": "Reward change vs. trial 0",
     "team_return_std": "Reward standard deviation",
     "success_rate": "Success rate",
     "deliveries_mean": "Average deliveries",
@@ -32,6 +40,7 @@ DETAIL_LABELS = {
     "epsilon_min": "Epsilon floor",
     "epsilon_schedule": "Epsilon schedule",
     "learning_rate": "Learning rate",
+    "entropy_coef_start": "Starting entropy coefficient",
     "entropy_coef_end": "Final entropy coefficient",
     "hidden": "Network size",
     "baseline_rate": "Baseline rate",
@@ -42,6 +51,14 @@ DETAIL_LABELS = {
     "forward_bias": "Forward bias",
 }
 PERCENT_COLUMNS = ("Success rate", "Blocked forward rate")
+SCORE_COLUMNS = (
+    "Average validation reward", "Reward change vs. trial 0", "Reward standard deviation",
+    "Average deliveries", "Training reward",
+)
+
+
+
+
 
 
 
@@ -53,16 +70,36 @@ def _tuning(folder):
 
 
 
-def _table(frame):
+
+
+
+
+def _table(frame, highlight=None):
+    display = frame
+    if highlight is not None:
+        display = frame.style.apply(
+            lambda row: ["background-color: #DCF2E1; color: #174D36" if highlight.loc[row.name] else ""] * len(row),
+            axis=1,
+        )
     st.dataframe(
-        frame,
+        display,
         hide_index=True,
         width="stretch",
         column_config={
-            column: st.column_config.NumberColumn(column, format="percent")
-            for column in PERCENT_COLUMNS if column in frame
+            **{
+                column: st.column_config.NumberColumn(column, format="percent")
+                for column in PERCENT_COLUMNS if column in frame
+            },
+            **{
+                column: st.column_config.NumberColumn(column, format="%.3f")
+                for column in SCORE_COLUMNS if column in frame
+            },
         },
     )
+
+
+
+
 
 
 
@@ -74,84 +111,127 @@ def _trial_table(frame, labels):
 
 
 
+def _trial_chart(frame, settings_labels, algorithm_key):
+    required = ["trial", "team_return_mean"]
+    if not set(required).issubset(frame):
+        st.info("Trial numbers and validation rewards are needed to draw the chart.")
+        return
+
+
+    scored = frame.dropna(subset=required).sort_values("trial")
+    if scored.empty:
+        st.info("No trials have a saved validation reward to plot.")
+        return
+
+
+    scored = scored.assign(
+        Highlight=scored["Selected"].map({True: "Selected best trial", False: "Other trial"})
+    )
+    if not scored["Selected"].any():
+        highest = scored["team_return_mean"].idxmax()
+        scored.loc[highest, "Highlight"] = "Highest available reward"
+
+
+    base = alt.Chart(scored).encode(
+        x=alt.X("trial:O", title="Trial", sort="ascending", axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("team_return_mean:Q", title="Average validation reward"),
+        tooltip=[
+            alt.Tooltip("trial:O", title="Trial"),
+            alt.Tooltip("team_return_mean:Q", title="Average validation reward", format=".4f"),
+            alt.Tooltip("Highlight:N", title="Result"),
+            *[alt.Tooltip(column, type="nominal", title=label) for column, label in settings_labels.items()],
+        ],
+    )
+    statuses = ["Selected best trial", "Highest available reward", "Other trial"]
+    pick = alt.selection_point(name="trial_pick", fields=["trial"], toggle=False)
+    bars = base.mark_bar(cornerRadiusEnd=4).encode(
+        color=alt.Color(
+            "Highlight:N",
+            scale=alt.Scale(domain=statuses, range=["#6FBD62", "#6FBD62", "#FADB36"]),
+            legend=alt.Legend(title=None, orient="top", values=[
+                status for status in statuses if status in set(scored["Highlight"])
+            ]),
+        )
+    ).add_params(pick)
+    labels = base.mark_text(dy=-8, fontSize=13).encode(text=alt.Text("team_return_mean:Q", format=".3~f"))
+    baseline = (
+        alt.Chart(scored.loc[scored["trial"].eq(0)])
+        .mark_rule(color="#866B24", strokeDash=[4, 4])
+        .encode(y="team_return_mean:Q")
+    )
+    event = st.altair_chart(
+        (bars + baseline + labels).properties(height=310),
+        width="stretch",
+        key=f"tuning_chart_{algorithm_key}",
+        on_select="rerun",
+        selection_mode="trial_pick",
+    )
+    selected = event.selection.get("trial_pick", [])
+    return selected[0].get("trial") if selected else None
+
+
+
+
+
+
+
+
 def _command(item, stage, folder):
     return f"python -m analysis.tune --algorithm {item['key']} --stage {stage} --output {folder}"
 
 
 
 
-def _workflow(report):
-    st.subheader("Which results are ready to view?")
-    trials, selected, evaluated = st.columns(3)
-    trials.metric("Algorithms with saved trials", sum(bool(item["trials"]) for item in report), border=True)
-    selected.metric("Selected configurations", sum(bool(item["best"]) for item in report), border=True)
-    evaluated.metric("Final evaluations", f"{sum(bool(item['final']) for item in report)}/{len(report)}", border=True)
-    winner = tuned_winner(report)
-    if winner is not None:
-        final = winner["final"]
-        st.metric(
-            "Best tuned algorithm",
-            f"{winner['name']} · {float(final['team_return_mean']):.2f}",
-            border=True,
-        )
-    st.markdown("**Progress by algorithm**")
-    _table(pd.DataFrame([
-        {
-            "Algorithm": item["name"],
-            "Saved trial rows": len(item["trials"]),
-            "Selected trial": int(item["best"]["trial"]) if item["best"] else None,
-            "Final evaluation": "Available" if item["final"] else "Not available",
-        }
-        for item in report
-    ]))
-    with st.expander("How settings are selected"):
-        st.markdown(
-            "1. **Train a baseline.** Start with the algorithm's default settings.\n"
-            "2. **Try new settings.** Train each configuration on the same training seeds "
-            "and compare its score on validation episodes.\n"
-            "3. **Select a configuration.** Keep the highest average validation reward "
-            "for that algorithm.\n"
-            "4. **Score the winning checkpoints.** Evaluate those saved policies on the "
-            "same held-out episodes as the default runs. This does not train again "
-            "and does not replace the default checkpoints.\n"
-            "5. **Choose one tuned result.** After all four algorithms have a held-out "
-            "score, keep the highest team return."
-        )
-    with st.expander("Training and evaluation seeds"):
-        st.write(
-            f"Search budget: {TUNE_ENV_STEPS:,} environment steps per trial, "
-            "the same budget as the default runs."
-        )
-        st.write(
-            "The winning checkpoints are the tuned models. Scoring them on the "
-            "held-out episodes does not start another training run."
-        )
-        st.write(f"Training seeds: {', '.join(map(str, SEEDS))}.")
-        validation_seeds = ", ".join(str(seed) for seed in VALIDATION_SEEDS)
-        final_seeds = ", ".join(str(seed) for seed in FINAL_EVAL_SEEDS)
-        st.write(
-            f"Validation uses {len(VALIDATION_SEEDS)} episodes. "
-            f"Every trial is scored on the same seeds: {validation_seeds}."
-        )
-        st.write(f"Final evaluation uses these episode seeds: {final_seeds}.")
-        st.caption(
-            "Trial 0 is that algorithm's saved default. "
-            "Q-learning and SARSA change one setting on each later trial. "
-            "REINFORCE keeps forward bias at 2 on every trial, and each later trial changes one other setting. "
-            "PPO trial 0 keeps forward bias at 0. Trials 1 to 5 set it to 2, "
-            "and trials 2 to 5 each change one other setting as well. "
-            "The warehouse simulation plays the training seed inside the selected trial "
-            "with the highest validation return."
-        )
 
 
 
 
 def _trials(report, folder):
-    st.subheader("Which settings performed best on validation?")
+    st.markdown("**Compare training settings**")
+    st.caption(
+        "A trial is one combination of training settings, such as a learning rate and discount factor. "
+        f"Each trial uses {len(SEEDS)} training seeds and the same {len(VALIDATION_SEEDS)} validation episodes. "
+        "Trial 0 uses the default settings."
+    )
     choice = st.selectbox("Algorithm", [item["name"] for item in report], key="tuning_algorithm_choice")
     item = next(entry for entry in report if entry["name"] == choice)
-    if not item["trials"]:
+    frame = pd.DataFrame(item["trials"])
+    for column in DETAIL_LABELS.keys() & frame.columns:
+        if column not in {"hidden", "epsilon_schedule"}:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce").replace(
+                [float("inf"), float("-inf")], float("nan")
+            )
+    best = item["best"]
+    best_trial = pd.to_numeric(best.get("trial"), errors="coerce") if best else None
+    frame["Selected"] = (
+        frame["trial"].eq(best_trial) if pd.notna(best_trial) and "trial" in frame else False
+    )
+    if {"trial", "team_return_mean"}.issubset(frame.columns):
+        baseline = frame.loc[frame["trial"].eq(0), "team_return_mean"].dropna()
+        if not baseline.empty:
+            frame["reward_change"] = frame["team_return_mean"] - baseline.iloc[0]
+    if pd.notna(best_trial):
+        with st.container(border=True):
+            st.subheader(f"{choice} · Selected trial {best_trial:g}")
+            selected_rows = frame.loc[frame["Selected"]]
+            trial = selected_rows.iloc[0] if not selected_rows.empty else {}
+            delta = trial.get("reward_change")
+            if pd.notna(delta):
+                st.caption(f"{delta:+.3f} average validation reward compared with Trial 0.")
+        fields = ("team_return_mean", "success_rate", "deliveries_mean", "blocked_forward_rate")
+        for column, field in zip(st.columns(len(fields)), fields):
+            value = pd.to_numeric(best.get(field), errors="coerce")
+            if pd.isna(value):
+                value = trial.get(field)
+            label = TRIAL_LABELS[field]
+            number_format = ".2%" if label in PERCENT_COLUMNS else ".3f"
+            column.metric(label, format(value, number_format) if pd.notna(value) else "—", border=True)
+    elif not frame.empty:
+        st.info("Trials are available. A selected configuration has yet to be saved.")
+    if frame.empty:
+        if best and best.get("tuned"):
+            st.markdown("**Selected settings**")
+            _table(pd.DataFrame([{DETAIL_LABELS.get(key, key): value for key, value in best["tuned"].items()}]))
         st.info(f"No trial rows were found for {choice} in {folder}.")
         with st.expander("How to run this search"):
             st.caption("Run this from the folder that contains app.py.")
@@ -159,45 +239,72 @@ def _trials(report, folder):
         return
 
 
-    frame = pd.DataFrame(item["trials"])
-    for column in DETAIL_LABELS.keys() & frame.columns:
-        if column not in {"hidden", "epsilon_schedule"}:
-            frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    best = item["best"]
-    frame["Selected"] = frame["trial"].eq(int(best["trial"])) if best else False
-    if best:
-        with st.container(border=True):
-            st.markdown(f"**Selected trial {int(best['trial'])}**")
-            st.write(f"Average validation reward: **{float(best['team_return_mean']):.2f}**")
-            seeds = best.get("run_seeds") or [
-                row["seed"] for row in (best.get("per_seed") or []) if "seed" in row
-            ]
-            if not seeds and best.get("run_seed") is not None:
-                seeds = [best["run_seed"]]
-            if seeds:
-                st.caption(f"Training seeds used: {', '.join(map(str, seeds))}.")
-            if best.get("steps") is not None:
-                st.caption(f"Training steps per seed: {int(best['steps']):,}.")
-            with st.expander("Selected settings"):
-                st.json(best["tuned"])
-    else:
-        st.info("Trials are available. A selected configuration has yet to be saved.")
-    st.caption("Average validation reward is the total reward from both robots, averaged over validation runs.")
-    _table(_trial_table(frame, TRIAL_LABELS))
-    with st.expander("See all trial settings and seed scores"):
-        _table(_trial_table(frame, DETAIL_LABELS))
+    settings_labels = {
+        column: DETAIL_LABELS.get(column, column)
+        for column in frame
+        if not column.startswith("seed_")
+        and column not in TRIAL_LABELS
+        and column not in {"Selected", "training_reward_sum", "training_deliveries"}
+    }
+    seed_labels = {
+        column: DETAIL_LABELS.get(column, column)
+        for column in frame if column.startswith("seed_")
+    }
+    chart_column, detail_column = st.columns([3, 2], border=True)
+    with chart_column:
+        st.markdown("**Validation reward by trial**")
+        st.caption("Click a bar to inspect its settings. The dashed line marks Trial 0.")
+        picked_trial = _trial_chart(frame, settings_labels, item["key"])
+    with detail_column:
+        if "trial" not in frame or frame["trial"].dropna().empty:
+            st.info("No numbered trials are available to inspect.")
+        else:
+            rows = frame.dropna(subset=["trial"])
+            active_trial = picked_trial if picked_trial in rows["trial"].values else best_trial
+            match = rows.loc[rows["trial"].eq(active_trial)]
+            detail = match.iloc[0] if not match.empty else rows.iloc[0]
+            st.markdown(f"**Trial {detail['trial']:g} · Settings and seed scores**")
+            if settings_labels:
+                st.dataframe(pd.DataFrame({
+                    "Setting": list(settings_labels.values()),
+                    "Value": [str(detail[field]) if pd.notna(detail[field]) else "—" for field in settings_labels],
+                }), hide_index=True, width="stretch", height="content")
+            if seed_labels:
+                st.caption("Validation reward by training seed")
+                _table(pd.DataFrame([{label: detail[field] for field, label in seed_labels.items()}]))
+
+    st.subheader("Compare all trials")
+    validation_tab, settings_tab, seeds_tab = st.tabs(["Validation metrics", "Settings tested", "Seed scores"])
+    with validation_tab:
+        _table(_trial_table(frame, TRIAL_LABELS), highlight=frame["Selected"])
+    with settings_tab:
+        if settings_labels:
+            _table(_trial_table(frame, {"trial": "Trial", **settings_labels}), highlight=frame["Selected"])
+        else:
+            st.caption("No hyperparameter values were recorded for the trial rows.")
+    with seeds_tab:
+        _table(_trial_table(frame, {
+            "trial": "Trial",
+            **seed_labels,
+            "training_reward_sum": "Training reward",
+            "training_deliveries": "Training deliveries",
+        }), highlight=frame["Selected"])
+
+
+
+
 
 
 
 
 def _final_evaluation(report, folder):
-    st.subheader("How did the selected settings perform on new episodes?")
+    st.subheader("Test the selected settings on separate episodes")
     st.caption(
-        f"These evaluations reuse the winning {TUNE_ENV_STEPS:,}-step checkpoints on "
-        f"{len(FINAL_EVAL_SEEDS)} held-out episode seeds, the same seeds as the default runs. "
-        "The search uses separate validation episodes, and the default checkpoints stay in place."
+        f"The final test replays the selected checkpoints on {len(FINAL_EVAL_SEEDS)} separate episodes. "
+        "Validation scores choose the settings. Final test scores show how those settings perform on new episodes."
     )
     finished = [item for item in report if item["final"]]
+    st.write(f"**Final tests saved · {len(finished)} of {len(report)} algorithms**")
     if finished:
         st.caption(
             "A score of 0.00 is a saved test result. Check Success rate in the seed table "
@@ -210,11 +317,16 @@ def _final_evaluation(report, folder):
                 "Selected trial": int(item["final"]["trial"]),
                 "Average test reward": float(item["final"]["team_return_mean"]),
                 "Reward standard deviation": float(item["final"]["team_return_std"]),
-                "Chosen": "Best" if winner is not None and item["key"] == winner["key"] else "",
             }
             for item in finished
         ])
-        _table(scores)
+        scores["Result"] = scores["Average test reward"].rank(method="min", ascending=False).map(
+            lambda rank: f"Reward rank {int(rank)}"
+        )
+        best_rows = scores["Algorithm"].eq(winner["name"]) if winner is not None else None
+        if best_rows is not None:
+            scores.loc[best_rows, "Result"] = "Best"
+        _table(scores, highlight=best_rows)
         if winner is None:
             st.caption("The best tuned algorithm is chosen after all four held-out scores are saved.")
         else:
@@ -236,78 +348,66 @@ def _final_evaluation(report, folder):
                     }
                     for row in final["per_seed"]
                 ])
-                _table(rows)
+                if rows.empty:
+                    st.caption("No individual training-seed scores were saved.")
+                else:
+                    best_seeds = rows["Team reward"].eq(rows["Team reward"].max())
+                    rows["Result"] = best_seeds.map({True: "Best seed", False: "Evaluated"})
+                    _table(rows, highlight=best_seeds)
                 st.markdown("**Settings used in this evaluation**")
                 st.json(final["tuned"])
 
 
+
+
     pending = [item for item in report if not item["final"]]
     if pending:
-        st.info(
-            "Final evaluation results are missing for "
-            + ", ".join(item["name"] for item in pending)
-            + " in the selected folder."
-        )
-        with st.expander("How to generate the missing results"):
-            st.write("Run the commands below in the terminal from the folder that contains app.py.")
-            for item in pending:
-                st.markdown(f"**{item['name']}**")
-                if not item["best"]:
-                    st.caption("Run the search first to save a selected configuration and its trained policies.")
-                    st.code(_command(item, "search", folder), language="bash")
-                st.code(_command(item, "final", folder), language="bash")
-                st.caption(f"Expected result file: {folder}/{item['key']}/final.json")
+        st.info("No saved final test report for " + ", ".join(item["name"] for item in pending) + ".")
+        st.caption("You can still compare the saved validation scores under Tuning results.")
+        with st.expander("How to save final test results"):
+            st.write("Run the final stage from the project folder to score the saved checkpoints without retraining.")
+            if len(pending) == len(report) and all(item["best"] for item in pending):
+                st.code(_command({"key": "all"}, "final", folder), language="bash")
+            else:
+                for item in pending:
+                    st.markdown(f"**{item['name']}**")
+                    if not item["best"]:
+                        st.caption("Save a selected configuration before running its final test.")
+                        st.code(_command(item, "search", folder), language="bash")
+                    st.code(_command(item, "final", folder), language="bash")
+            st.caption(f"The final stage writes a final.json report under {folder} for each algorithm.")
 
 
 
 
-with st.container(border=True):
-    st.markdown("**Find better training settings for the warehouse robots**")
-    st.write(
-        "A hyperparameter is a setting chosen before training, such as the learning rate. "
-        "This page shows the 6 trials for Q-learning, SARSA, REINFORCE, and PPO. "
-        "Each winner is the highest average validation reward. "
-        "The warehouse simulation plays that winner's best training seed. "
-        "After every winner is scored on the shared held-out episodes, the highest "
-        "team return is the tuned result. The default runs stay on the results page."
-    )
 
 
-folder_col, refresh_col = st.columns([4, 1], vertical_alignment="bottom")
-with folder_col:
-    folder = st.selectbox(
-        "Results folder",
-        FOLDERS,
-        help="These folders store separate results. Select the folder used by your tuning command.",
-        key="tuning_results_folder",
+
+
+view_col, refresh_col = st.columns([5, 1], vertical_alignment="bottom")
+with view_col:
+    section = st.segmented_control(
+        "Results view",
+        ["Tuning results", "Final test"],
+        default="Tuning results",
+        key="tuning_results_view",
+        required=True,
+        width="stretch",
     )
 with refresh_col:
     if st.button("Refresh results", width="stretch"):
         _tuning.clear()
 
 
+
+
 report = sorted(
-    _tuning(folder),
+    _tuning(RESULTS_FOLDER),
     key=lambda item: ALGORITHM_ORDER.index(item["key"]) if item["key"] in ALGORITHM_ORDER else len(ALGORITHM_ORDER),
 )
-section = st.segmented_control(
-    "What would you like to see?",
-    ["Workflow", "Trials", "Final evaluation"],
-    default="Workflow",
-    key="tuning_section",
-    required=True,
-    width="stretch",
-)
-
-
 if not report:
     st.info("No algorithms are configured for tuning.")
-elif section == "Workflow":
-    _workflow(report)
-elif section == "Trials":
-    _trials(report, folder)
+elif section == "Tuning results":
+    _trials(report, RESULTS_FOLDER)
 else:
-    _final_evaluation(report, folder)
-
-
-
+    _final_evaluation(report, RESULTS_FOLDER)
