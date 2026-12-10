@@ -1,0 +1,5 @@
+Algorithm,Selected trial,Mean team return,Seed 0 mean team return,Seed 1 mean team return,Seed 2 mean team return,Test episodes per training seed,First test episode seed,Last test episode seed
+SARSA,4,16.93,14.40,16.90,19.50,10,10000000,10000009
+PPO,4,14.53,15.00,10.50,18.10,10,10000000,10000009
+Q-learning,4,9.30,12.50,8.60,6.80,10,10000000,10000009
+REINFORCE,2,0.03,0.10,0.00,0.00,10,10000000,10000009

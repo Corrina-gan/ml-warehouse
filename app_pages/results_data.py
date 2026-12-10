@@ -60,6 +60,56 @@ def load_official_comparisons():
     return comparisons, random, _saved_csv(RESULTS / "ensemble" / "comparison.csv")
 
 
+def load_held_out_comparison(runs):
+    """Load final scores for the selected trials on the shared test protocol."""
+    trials = {run["name"]: run["trial"] for run in runs}
+    rows = []
+    for item in ALGORITHMS:
+        name = item["name"]
+        path = RESULTS / "tuning" / item["key"] / "final.json"
+        try:
+            score = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (
+            name not in trials
+            or score.get("trial") != trials[name]
+            or score.get("steps") != TOTAL_ENV_STEPS
+            or score.get("training_seeds") != list(SEEDS)
+            or score.get("evaluation_seeds") != list(EVAL_SEEDS)
+        ):
+            continue
+        mean_return = score.get("team_return_mean")
+        if isinstance(mean_return, (int, float)) and np.isfinite(mean_return):
+            rows.append({
+                "Algorithm": name,
+                "Trial": trials[name],
+                "Mean team return": mean_return,
+            })
+    return sorted(rows, key=lambda row: -row["Mean team return"])
+
+
+def load_default_test_returns():
+    """Average default-policy returns on the shared held-out episodes."""
+    returns = {}
+    for item in ALGORITHMS:
+        root = RESULTS / "official" / item["key"]
+        seed_means = []
+        for seed in SEEDS:
+            episodes = _saved_csv(root / f"seed_{seed}" / "final_episodes.csv")
+            if not {"seed", "team_return"}.issubset(episodes.columns):
+                break
+            if episodes["seed"].tolist() != list(EVAL_SEEDS):
+                break
+            rewards = pd.to_numeric(episodes["team_return"], errors="coerce")
+            if not np.isfinite(rewards).all():
+                break
+            seed_means.append(rewards.mean())
+        if len(seed_means) == len(SEEDS):
+            returns[item["name"]] = float(np.mean(seed_means))
+    return returns
+
+
 def load_official_learning_curves():
     logs = []
     for item in ALGORITHMS:

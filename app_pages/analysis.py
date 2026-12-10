@@ -5,8 +5,8 @@ from app_pages.data import action_outcomes, load_csv, results_ready, summary
 
 
 # Explain the warehouse task and why this page is useful.
-with st.container(border=True):
-    st.subheader("Start here: What are the robots trying to do?")
+with st.container(key="dashboard_panel_warehouse", border=True):
+    st.subheader("The warehouse task")
     st.write(
         "Two robots share a warehouse. Their goal is to pick up requested shelves "
         "and bring them to a delivery dock."
@@ -31,14 +31,8 @@ if not results_ready():
     st.stop()
 
 
-st.subheader("What can the robots do?")
-st.write(
-    "Each robot can choose one of six actions. Turning changes its direction "
-    "while it stays in the same cell. A blocked forward or backward move also leaves "
-    "the robot in place and earns zero warehouse reward."
-)
-
 facts = summary()
+st.subheader("Random-policy baseline")
 episodes, deliveries, success = st.columns(3)
 episodes.metric("Random episodes", f"{int(facts['episodes'])}", border=True)
 deliveries.metric("Average deliveries", f"{float(facts['mean_deliveries']):.2f}", border=True)
@@ -49,21 +43,18 @@ st.caption(
     "A delivery is the only warehouse reward, so the team return equals the delivery count."
 )
 
-actions = load_csv("action_descriptions.csv")
-st.dataframe(
-    actions.assign(action_id=actions["action_id"].astype("string")).rename(
-        columns={"action_id": "ID", "name": "Action", "effect": "Effect"}
-    ),
-    hide_index=True,
-    width="stretch",
-    column_config={"ID": st.column_config.TextColumn(width="small")},
-)
-
-st.markdown("**How often did each action outcome happen?**")
-st.caption(
-    "Read this chart from top to bottom, starting with the most common outcome. "
-    "The bars count outcomes from individual robot actions."
-)
+with st.container(key="dashboard_panel_actions", border=True):
+    st.subheader("Robot actions")
+    st.caption("Turning changes direction in place. Blocked moves leave the robot in the same cell.")
+    actions = load_csv("action_descriptions.csv")
+    st.dataframe(
+        actions.assign(action_id=actions["action_id"].astype("string")).rename(
+            columns={"action_id": "ID", "name": "Action", "effect": "Effect"}
+        ),
+        hide_index=True,
+        width="stretch",
+        column_config={"ID": st.column_config.TextColumn(width="small")},
+    )
 
 outcomes = action_outcomes()
 chart = (
@@ -83,4 +74,7 @@ chart = (
     )
     .properties(height=360)
 )
-st.altair_chart(chart, width="stretch")
+with st.container(key="dashboard_panel_outcomes", border=True):
+    st.subheader("Action outcomes")
+    st.caption("Counts are taken from individual robot actions across the random-policy episodes.")
+    st.altair_chart(chart, width="stretch")

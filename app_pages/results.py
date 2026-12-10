@@ -5,42 +5,48 @@ import pandas as pd
 import streamlit as st
 
 from app_pages.results_data import (
+    ALGORITHMS,
     COMPARISON_METRICS,
     MOVING_AVERAGE,
     build_report,
     judgments,
+    load_default_test_returns,
+    load_held_out_comparison,
     load_official_comparisons,
     load_official_learning_curves,
     measure_action_counts,
     measure_untrained_deliveries,
 )
-from environment.config import ACTION_NAMES, ENV_ID, TOTAL_ENV_STEPS
+from environment.config import ACTION_NAMES, ENV_ID, EVAL_SEEDS, SEEDS, TOTAL_ENV_STEPS
 
 CHART_ORDER = ["Q-learning", "SARSA", "REINFORCE", "PPO", "Random"]
 CHART_COLORS = {
-    "Q-learning": "#E45756",
-    "SARSA": "#4C78A8",
-    "REINFORCE": "#54A24B",
-    "PPO": "#F58518",
-    "Random": "#9D9D9D",
+    "Q-learning": "#F59E0B",
+    "SARSA": "#3B82F6",
+    "REINFORCE": "#EC4899",
+    "PPO": "#10B981",
+    "Random": "#64748B",
 }
 
 report = build_report()
 official = [item for item in report["algorithms"] if item["status"] == "official"]
 missing = [item["name"] for item in report["algorithms"] if item["status"] == "missing"]
-findings = judgments(report)
+findings = judgments({**report, "random": None})
 
-with st.container(border=True):
-    st.markdown("**How well did the trained robots deliver shelves?**")
-    st.write(
-        "Start with the overview to see the full results for every algorithm, "
-        "including deliveries, reward, success rate, and training time."
-    )
-    st.caption(
-        f"Each score is that algorithm's best tuned checkpoint after {TOTAL_ENV_STEPS:,} training steps. "
-        "All four use the same validation episodes."
-    )
-
+st.html("""
+<style>
+.st-key-results_held_out_summary,
+.st-key-results_validation_card_0 {
+    border-top: 3px solid #3B82F6;
+}
+.st-key-results_validation_card_1 { border-top: 3px solid #10B981; }
+.st-key-results_validation_card_2 { border-top: 3px solid #F59E0B; }
+.st-key-results_validation_card_3 { border-top: 3px solid #EC4899; }
+.st-key-dashboard_panel_results_held_out {
+    box-shadow: 0 10px 30px -18px rgba(30, 64, 175, 0.28);
+}
+</style>
+""")
 
 _action_counts = st.cache_data(show_spinner="Measuring policy actions", max_entries=16)(
     measure_action_counts
@@ -248,10 +254,10 @@ def _training_section(runs):
 def _official_learning_curves():
     frame = load_official_learning_curves()
     if frame.empty:
-        st.info("No official evaluation logs are available.")
+        st.info("No evaluation logs for the default configurations are available.")
         return
     st.caption(
-        "Official runs evaluated during training. Each point averages the saved evaluations at that "
+        "Runs with default configurations, evaluated during training. Each point averages the saved evaluations at that "
         "step across available training seeds. Hover to see how many seeds contributed."
     )
     chart = alt.Chart(frame).mark_line(point=True).encode(
@@ -296,33 +302,25 @@ def _show_saved_comparison(frame):
     )
 
 
-def _official_and_ensemble_sections():
+def _default_comparison_section():
     scores, random, ensemble = load_official_comparisons()
-    with st.expander("Official algorithm performance comparison"):
+    with st.expander("Default configurations, Random, and Ensemble"):
         st.caption(
-            "Official held-out scores. For trained algorithms, each metric averages the saved "
-            "training-seed rows. Episode reward SD measures variation within evaluation episodes. "
-            "Random uses its single saved baseline evaluation."
+            "Held-out scores for the default configurations. Random uses its saved baseline evaluation. "
+            "The ensemble votes using the default policies."
         )
-        _show_saved_comparison(_comparison_table({**scores, "Random": random}))
-
-    with st.expander("Ensemble vs. individual algorithms"):
-        st.caption(
-            "The saved ensemble uses majority voting over official policies. This comparison uses "
-            "the currently saved official scores for training seeds present for every entry."
+        trained = {**scores, "Ensemble": ensemble}
+        matched = (
+            set.intersection(*(set(frame["seed"].dropna()) for frame in trained.values()))
+            if all("seed" in frame for frame in trained.values())
+            else set()
         )
-        if ensemble.empty or any("seed" not in frame for frame in [*scores.values(), ensemble]):
-            st.info("Saved ensemble and individual scores with training seed IDs are needed for this comparison.")
-            return
-        matched = set.intersection(*(set(frame["seed"].dropna()) for frame in [*scores.values(), ensemble]))
-        if not matched:
-            st.info("The saved scores have no training seed IDs in common.")
-            return
-        st.caption("Matched training seeds " + ", ".join(map(str, sorted(matched))) + ".")
-        frame = _comparison_table({
-            name: series.loc[series["seed"].isin(matched)]
-            for name, series in {**scores, "Ensemble": ensemble}.items()
-        })
+        if matched:
+            scores = {name: frame.loc[frame["seed"].isin(matched)] for name, frame in trained.items()}
+            st.caption("Matched training seeds " + ", ".join(map(str, sorted(matched))) + ".")
+        else:
+            st.info("The ensemble needs saved scores for the same training seeds as the individual algorithms.")
+        frame = _comparison_table({**scores, "Random": random})
         _show_saved_comparison(frame)
         chart = alt.Chart(frame.dropna(subset=["Mean team reward"])).mark_bar().encode(
             y=alt.Y("Algorithm:N", sort="-x", title=None),
@@ -333,13 +331,8 @@ def _official_and_ensemble_sections():
         st.altair_chart(chart, width="stretch")
 
 
-def _metrics_section(runs, random_floor):
-    st.caption(
-        "Higher is better in both charts. Random is the untrained policy on the held-out "
-        "evaluation seeds. The trained bars use each algorithm's validation episodes."
-    )
-
-    scored = _scored_frame(runs, random_floor)
+def _metrics_section(runs):
+    scored = _scored_frame(runs, None)
     if scored.empty:
         st.info("No evaluation results are available yet.")
         return
@@ -350,7 +343,7 @@ def _metrics_section(runs, random_floor):
     with left:
         with st.container(border=True):
             st.markdown("**Average reward per run**")
-            st.caption("Points earned by both robots together, averaged across test runs.")
+            st.caption("Points earned by both robots together, averaged across validation episodes.")
             st.altair_chart(
                 _bar(scored, "Mean team return", "Average team reward", reward_top, ".2f"),
                 width="stretch",
@@ -359,7 +352,7 @@ def _metrics_section(runs, random_floor):
     with right:
         with st.container(border=True):
             st.markdown("**Runs with a delivery**")
-            st.caption("Percentage of test runs with at least one successful delivery.")
+            st.caption("Percentage of validation episodes with at least one delivery.")
             st.altair_chart(
                 _bar(scored, "Success rate", "Success rate", 1.0, ".0%", axis_format="%"),
                 width="stretch",
@@ -452,23 +445,80 @@ def _seed_section(runs):
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height="content")
 
 
+def _held_out_results(runs, random_floor):
+    st.header("Final held-out test")
+    training_seeds = ", ".join(map(str, SEEDS))
+    st.caption(
+        f"Training seeds **{training_seeds}** each used the same {len(EVAL_SEEDS)} test episode seeds "
+        f"(**{EVAL_SEEDS[0]:,}–{EVAL_SEEDS[-1]:,}**). "
+        "The random policy played each of those episodes once."
+    )
+    rows = load_held_out_comparison(runs)
+    if not rows:
+        st.info("No matching held-out test scores are available.")
+        return
+    if len(rows) == len(ALGORITHMS):
+        top_score = rows[0]["Mean team return"]
+        leaders = ", ".join(row["Algorithm"] for row in rows if row["Mean team return"] == top_score)
+        with st.container(key="results_held_out_summary", border=True):
+            winner, score, lead = st.columns(3)
+            winner.metric("Held-out test leader", leaders)
+            score.metric("Mean team return per episode", f"{top_score:.2f}")
+            margin = top_score - rows[1]["Mean team return"]
+            lead.metric("Lead margin per episode", f"{margin:+.2f}")
+    else:
+        st.info("Some selected configurations have no matching held-out score.")
+    if random_floor is not None:
+        rows.append({"Algorithm": random_floor["name"], "Mean team return": random_floor["mean_return"]})
+    frame = pd.DataFrame(rows)
+    with st.container(key="dashboard_panel_results_held_out", border=True):
+        st.subheader("Held-out reward breakdown")
+        chart = _bar(frame, "Mean team return", "Mean team return per episode", None, ".2f")
+        st.altair_chart(chart.configure_view(stroke=None), width="stretch")
+        st.dataframe(
+            frame,
+            hide_index=True,
+            width="stretch",
+            column_config={"Mean team return": st.column_config.NumberColumn(format="%.2f")},
+        )
+    with st.expander("Default vs. tuned configurations", expanded=True):
+        _default_vs_tuned(frame)
+
+
+def _default_vs_tuned(held_out):
+    defaults = load_default_test_returns()
+    paired = held_out.loc[held_out["Algorithm"].isin(defaults)].copy()
+    if paired.empty:
+        st.info("No matching default and tuned held-out scores are available.")
+        return
+    st.caption(
+        "Mean team return per episode on the same held-out episodes and training seeds. "
+        "Change is the tuned score minus the default score."
+    )
+    paired = paired.rename(columns={"Trial": "Tuned trial", "Mean team return": "Tuned"})
+    paired["Default"] = paired["Algorithm"].map(defaults)
+    paired["Change"] = paired["Tuned"] - paired["Default"]
+    st.dataframe(
+        paired[["Algorithm", "Tuned trial", "Default", "Tuned", "Change"]],
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Tuned trial": st.column_config.NumberColumn(format="%d"),
+            "Default": st.column_config.NumberColumn(format="%.2f"),
+            "Tuned": st.column_config.NumberColumn(format="%.2f"),
+            "Change": st.column_config.NumberColumn(format="%+.2f"),
+        },
+    )
+
+
 def _results_table(report):
     st.caption(
-        "Average deliveries and average environment reward are means over the validation "
-        "episodes. Success rate is the share of those episodes with at least one delivery. "
-        "Episode length counts environment steps. Blocked movement rate measures forward or "
-        "backward attempts that leave a robot in the same cell. The saved evaluations do not "
-        "distinguish robot collisions from other causes of blocked movement. "
-        "Reward std is the standard deviation of each algorithm's training-seed averages. "
-        "A dash means the value is unavailable."
+        "Each tuned checkpoint uses five shared validation episodes. A dash means the value is unavailable."
     )
     rows = [
         _evaluation_score_row(item) if item["status"] == "official" else _blank_score_row(item["name"])
         for item in report["algorithms"]
     ]
-    random_floor = report.get("random")
-    if random_floor is not None:
-        rows.append(_evaluation_score_row(random_floor))
     if not rows:
         st.info("No evaluation results are available yet.")
         return
@@ -483,15 +533,15 @@ def _evaluation_section(findings):
     st.subheader("What do the results show?")
     st.caption("Each card uses that algorithm's best training seed.")
     cards = [
-        ("Best-performing model", findings["best_name"], findings["best_detail"]),
+        ("Highest validation return", findings["best_name"], findings["best_detail"]),
         ("Highest success rate", findings["success_name"], findings["success_detail"]),
         ("Fastest training", findings["fastest_name"], findings["fastest_detail"]),
         ("Lowest reward variation", findings["consistent_name"], findings["consistent_detail"]),
     ]
     for start in (0, 2):
-        columns = st.columns(2, border=True)
-        for column, (label, value, detail) in zip(columns, cards[start : start + 2]):
-            with column:
+        columns = st.columns(2)
+        for index, (column, (label, value, detail)) in enumerate(zip(columns, cards[start : start + 2]), start):
+            with column, st.container(key=f"results_validation_card_{index}", border=True):
                 st.caption(label)
                 st.markdown(f"## {value}")
                 st.caption(detail)
@@ -704,7 +754,7 @@ def _bar(frame, column, title, top, text_format, axis_format=None):
             alt.Tooltip(f"{column}:Q", title=title, format=text_format),
         ],
     )
-    bars = alt.Chart(frame).mark_bar().encode(**encoding)
+    bars = alt.Chart(frame).mark_bar(cornerRadiusEnd=5).encode(**encoding)
     labels = (
         alt.Chart(frame)
         .mark_text(dy=-8, clip=False)
@@ -803,38 +853,29 @@ def _reward_caption(runs):
     return " ".join(part + "." for part in parts)
 
 
-def _seed_spread_text(item):
-    means = [float(row["Mean team return"]) for row in item.get("seed_rows") or []]
-    if len(means) < 2:
-        return "—"
-    return f"{float(pd.Series(means).std(ddof=1)):.2f}"
-
-
 def _evaluation_score_row(item):
     length = pd.to_numeric(item.get("mean_episode_length"), errors="coerce")
     blocked = pd.to_numeric(item.get("blocked_forward_rate"), errors="coerce")
     return {
         "Algorithm": item["name"],
-        "Average deliveries": f"{item['mean_deliveries']:.2f}",
-        "Average environment reward": f"{item['mean_return']:.2f}",
+        "Mean team return": f"{item['mean_return']:.2f}",
+        "Mean deliveries": f"{item['mean_deliveries']:.2f}",
         "Success rate": f"{item['success_rate']:.0%}",
-        "Mean episode length (steps)": f"{length:,.1f}" if pd.notna(length) else "—",
-        "Blocked movement rate": f"{blocked:.2%}" if pd.notna(blocked) else "—",
-        "Reward std across seeds": _seed_spread_text(item),
-        "Training time": _time_text(item.get("train_seconds"), item.get("train_time_estimated", False)),
+        "Return standard deviation": f"{item['return_std']:.2f}",
+        "Episode length (steps)": f"{length:,.1f}" if pd.notna(length) else "—",
+        "Blocked forward rate": f"{blocked:.2%}" if pd.notna(blocked) else "—",
     }
 
 
 def _blank_score_row(name):
     return {
         "Algorithm": name,
-        "Average deliveries": "—",
-        "Average environment reward": "—",
+        "Mean team return": "—",
+        "Mean deliveries": "—",
         "Success rate": "—",
-        "Mean episode length (steps)": "—",
-        "Blocked movement rate": "—",
-        "Reward std across seeds": "—",
-        "Training time": "—",
+        "Return standard deviation": "—",
+        "Episode length (steps)": "—",
+        "Blocked forward rate": "—",
     }
 
 
@@ -876,12 +917,14 @@ section = st.segmented_control(
 )
 
 if section == "Overview":
+    _held_out_results(official, report["random"])
+    st.header("Validation comparison")
+    st.caption("These scores use the best training seed from each selected trial on five shared validation episodes.")
     _evaluation_section(findings)
-    with st.expander("Full results table"):
+    with st.expander("Full validation results table"):
         _results_table(report)
-    _official_and_ensemble_sections()
-    with st.expander("Compare results after training"):
-        _metrics_section(official, report["random"])
+    with st.expander("Compare validation reward and success rate"):
+        _metrics_section(official)
     before_after_panel = st.expander(
         "Before vs. after training", key="results_before_after", on_change="rerun",
     )
@@ -889,7 +932,7 @@ if section == "Overview":
         with before_after_panel:
             _before_after_section(official)
     with st.expander("Training time and reward spread"):
-        _more_metrics(official, report["random"])
+        _more_metrics(official, None)
     action_panel = st.expander(
         "Action distribution", key="results_action_distribution", on_change="rerun",
     )
@@ -898,15 +941,17 @@ if section == "Overview":
             _action_distribution()
     with st.expander("Performance across training seeds"):
         _seed_section(official)
-    with st.expander("Overall conclusion"):
+    with st.expander("Validation findings"):
         _conclusion_section(findings)
+    _default_comparison_section()
 else:
     _training_section(official)
 
 with st.expander("How the algorithms were compared"):
     st.write(
-        f"All results use {ENV_ID}. Each algorithm shows its best tuned checkpoint, "
-        f"trained for {TOTAL_ENV_STEPS:,} environment steps."
+        f"The tuned comparisons use {ENV_ID} and {TOTAL_ENV_STEPS:,} training steps per seed. "
+        "The held-out ranking averages all training seeds in each selected trial. "
+        "The validation comparison uses the highest-scoring checkpoint from each trial."
     )
     if official:
         listed = ", ".join(
@@ -919,6 +964,6 @@ with st.expander("How the algorithms were compared"):
             "Team return adds both robots' warehouse reward within an episode."
         )
     st.caption(
-        "This is the same checkpoint the warehouse simulation plays for that algorithm. "
-        "The default runs remain in results/official and are not shown in this comparison."
+        "The warehouse simulation plays the selected validation checkpoint for each algorithm. "
+        "Default runs and the ensemble have their own comparison sections."
     )

@@ -233,17 +233,12 @@ def _show_delivery_balance(report):
                 st.write(note)
 
 
-with st.container(border=True):
-    st.subheader("Where does delivery performance vary?")
-    st.write(
-        "Choose an algorithm to see how its two robots performed, which warehouse "
-        "regions had lower delivery rates, and whether pickup or load actions failed."
-    )
-
 report = _behaviour()
 if report and report["algorithms"]:
-    _show_delivery_balance(report)
-    _show_delivery_gap(report)
+    with st.container(key="dashboard_panel_delivery_balance", border=True):
+        _show_delivery_balance(report)
+    with st.container(key="dashboard_panel_delivery_diagnostics", border=True):
+        _show_delivery_gap(report)
 else:
     st.info("No delivery balance report has been saved yet.")
     st.caption("Run this command from the project folder to generate the report.")

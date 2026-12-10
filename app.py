@@ -111,6 +111,46 @@ st.html("""
 </style>
 """)
 
-# Show the selected page's title and content.
-st.title(page.title)
+page_intros = {
+    "Exploratory data analysis": ("#0F766E", "Explore what the robots can do and how often random actions lead to a delivery."),
+    "Warehouse simulation": ("#B45309", "Watch robots before and after training, or request specific shelves and see how the trained policy responds."),
+    "Results and comparison": ("#1D4ED8", "Compare tuned policies on shared held-out episodes and inspect their validation and training results."),
+    "Best Algorithm": ("#4338CA", "See which policy leads on the held-out test and which checkpoint earned the highest validation reward."),
+    "Reliability checks": ("#9D174D", "Compare delivery performance by robot and shelf region, and inspect pickup and load errors."),
+    "Hyperparameter Tuning": ("#6D28D9", "Explore the six configurations per algorithm and check how the selected settings performed on held-out episodes."),
+}
+
+if page.title in page_intros:
+    accent, description = page_intros[page.title]
+    st.html(f"""
+    <style>
+    .st-key-page_intro {{
+        background: linear-gradient(110deg, color-mix(in srgb, {accent} 9%, transparent), transparent 76%);
+        border: 1px solid color-mix(in srgb, {accent} 24%, transparent);
+        border-inline-start: 5px solid {accent};
+        border-radius: 18px;
+        padding: clamp(18px, 3vw, 34px);
+        margin-bottom: 0.8rem;
+    }}
+    .st-key-page_intro h1 {{
+        padding: 0;
+        font-size: clamp(1.8rem, 3vw, 2.85rem);
+        line-height: 1.12;
+        letter-spacing: -0.035em;
+    }}
+    .st-key-page_intro p {{ max-width: 66ch; margin-bottom: 0; }}
+    [class*="st-key-dashboard_panel_"] {{
+        border-radius: 16px;
+        padding: clamp(14px, 1.75vw, 24px);
+        border-top: 2px solid color-mix(in srgb, {accent} 62%, transparent);
+        margin-block: 0.35rem;
+    }}
+    [class*="st-key-dashboard_panel_"] :is(h2, h3) {{ padding-top: 0; }}
+    </style>
+    """)
+    with st.container(key="page_intro"):
+        st.title(page.title, anchor=False)
+        st.write(description)
+else:
+    st.title(page.title)
 page.run()
