@@ -1,4 +1,4 @@
 seed,team_return_mean,team_return_std,success_rate,deliveries_mean,blocked_forward_rate
-0,0.0,0.0,0.0,0.0,0.0
+0,0.1,0.31622776601683794,0.1,0.1,0.0004471771939631079
 1,0.1,0.31622776601683794,0.1,0.1,0.0
 2,0.0,0.0,0.0,0.0,0.0

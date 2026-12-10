@@ -39,7 +39,7 @@
       "team_return_std": 0.31622776601683794,
       "success_rate": 0.1,
       "deliveries_mean": 0.1,
-      "blocked_forward_rate": 0.0016687061964623428,
+      "blocked_forward_rate": 0.0,
       "seeds": [
         10000000,
         10000001,
@@ -59,7 +59,7 @@
       "team_return_std": 0.0,
       "success_rate": 0.0,
       "deliveries_mean": 0.0,
-      "blocked_forward_rate": 0.0003382187147688839,
+      "blocked_forward_rate": 0.0008477655322756449,
       "seeds": [
         10000000,
         10000001,
@@ -75,11 +75,11 @@
     },
     {
       "seed": 2,
-      "team_return_mean": 0.0,
-      "team_return_std": 0.0,
-      "success_rate": 0.0,
-      "deliveries_mean": 0.0,
-      "blocked_forward_rate": 0.0004300612837329319,
+      "team_return_mean": 0.2,
+      "team_return_std": 0.6324555320336759,
+      "success_rate": 0.1,
+      "deliveries_mean": 0.2,
+      "blocked_forward_rate": 0.00010989010989010989,
       "seeds": [
         10000000,
         10000001,
@@ -94,6 +94,6 @@
       ]
     }
   ],
-  "team_return_mean": 0.03333333333333333,
-  "team_return_std": 0.05773502691896259
+  "team_return_mean": 0.10000000000000002,
+  "team_return_std": 0.1
 }

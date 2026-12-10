@@ -1,13 +1,15 @@
 {
   "algorithm": "REINFORCE",
+  "mode": "on-policy",
+  "off_policy_replay": false,
   "run_seed": 2,
   "first_episode_seed": 200000,
   "learning_signal": "each robot's warehouse reward plus its own stage bonus from shared.learning_reward: +0.05 per cell closer to the shelf assigned to that robot, +0.20 for picking that shelf up, +0.05 per cell closer to a goal while carrying it, +0.05 per cell closer to a free storage cell while carrying a shelf nobody is asking for, +0.20 for putting that shelf down there, -0.20 for picking up a shelf nobody asked for, and -0.05 when a forward or a backward is blocked. Each cell farther from the current target pays -0.05 when a closer cell was open. A step around a blocked cell is not charged, and those cells are not paid back. A turn that stays at the same distance pays 0. A second action that stays on the same cell, a step back onto the cell just left, or a six-step pace inside two cells, pays -0.05. A delivery is the warehouse reward of 1, and the bonus does not add that 1 again. The logged team reward and the evaluation score are the warehouse sum only.",
   "observation": "71 warehouse values plus the shared task offsets: to the shelf assigned to that robot, to the nearest goal once that shelf is carried, and to the nearest free storage cell while the robot carries a shelf nobody is asking for. The last two numbers are the first step of an open path to that target. REINFORCE multiplies the shelf, goal, and path offsets by 38 before the network, so one cell of error has size 2. Column and row are multiplied by 0.1, and the requested-shelf bit on the robot's own cell by 10. PPO uses the same three scales.",
   "parameter_sharing": true,
-  "policy": "categorical policy over 6 actions, shared by both robots. The second hidden layer is a GRU, so the policy carries a memory through the episode. The FORWARD logit starts at 2 and is lowered to 0 across the step budget. The entropy coefficient stays at 0.03 until deliveries are common, then falls linearly to 0.001. Greedy evaluation is argmax. Forward and backward are removed when they would hit the map edge, the other robot, or a standing shelf that is not the assigned pickup. Toggle is removed unless it can pick up or put down.",
+  "policy": "categorical policy over 6 actions, shared by both robots: two tanh hidden layers of shape [128, 128] and a linear policy head. The FORWARD logit starts at 2 and is lowered to 0 across the step budget. The entropy coefficient falls linearly from 0.02 to 0.001. Greedy evaluation is argmax. Forward and backward are removed when they would hit the map edge, the other robot, or a standing shelf that is not the assigned pickup. Toggle is removed unless it can pick up or put down.",
   "baseline": "separate value network, same hidden widths as the policy, fitted to the Monte Carlo return. It only reduces variance.",
-  "update": "One update per 1 finished episode(s). Each action is weighted by its discounted return minus the baseline. The return is summed to the end of the episode and nothing is bootstrapped. Episodes that delivered nothing do not move the action probabilities. Replay is off, so each episode is used once.",
+  "update": "Strictly on-policy Monte Carlo update per 1 finished episode(s). Every episode updates the policy using its dense shaped discounted returns minus the baseline, with no bootstrapping and off-policy replay disabled.",
   "settings": {
     "gamma": 0.95,
     "hidden": [
@@ -18,26 +20,26 @@
     "learning_rate": 0.002,
     "baseline_rate": 0.003,
     "baseline_epochs": 4,
-    "baseline_minibatch_size": 500,
+    "baseline_minibatch_size": 250,
     "adam_eps": 1e-05,
     "max_grad_norm": 0.5,
-    "entropy_coef_start": 0.03,
+    "entropy_coef_start": 0.02,
     "entropy_coef_end": 0.001,
     "forward_bias": 2.0,
     "destination_scale": 38.0,
     "coordinate_scale": 0.1,
     "requested_scale": 10.0,
+    "total_env_steps": 100000,
+    "eval_every_steps": 10000,
     "replay_size": 0,
     "replay_updates": 0,
     "replay_episodes": 0,
-    "replay_coef": 0.0,
-    "total_env_steps": 100000,
-    "eval_every_steps": 10000
+    "replay_coef": 0.0
   },
   "eval_episodes": 10,
   "final_team_return_mean": 0.0,
   "trained_env_steps": 100000,
   "extended": false,
   "extended_team_return_mean": null,
-  "elapsed_seconds": 465.573
+  "elapsed_seconds": 520.17
 }

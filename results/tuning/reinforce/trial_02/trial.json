@@ -29,13 +29,13 @@
   "per_seed": [
     {
       "seed": 0,
-      "training_reward_sum": 186.0,
-      "training_deliveries": 129,
-      "team_return_mean": 0.4,
-      "team_return_std": 0.8944271909999161,
-      "success_rate": 0.2,
-      "deliveries_mean": 0.4,
-      "blocked_forward_rate": 0.0011486331265793705,
+      "training_reward_sum": 162.0,
+      "training_deliveries": 122,
+      "team_return_mean": 0.0,
+      "team_return_std": 0.0,
+      "success_rate": 0.0,
+      "deliveries_mean": 0.0,
+      "blocked_forward_rate": 0.0,
       "seeds": [
         2000000,
         2000001,
@@ -46,13 +46,13 @@
     },
     {
       "seed": 1,
-      "training_reward_sum": 94.0,
-      "training_deliveries": 84,
+      "training_reward_sum": 115.0,
+      "training_deliveries": 99,
       "team_return_mean": 0.0,
       "team_return_std": 0.0,
       "success_rate": 0.0,
       "deliveries_mean": 0.0,
-      "blocked_forward_rate": 0.0014833127317676143,
+      "blocked_forward_rate": 0.0007416563658838071,
       "seeds": [
         2000000,
         2000001,
@@ -63,13 +63,13 @@
     },
     {
       "seed": 2,
-      "training_reward_sum": 141.0,
-      "training_deliveries": 105,
+      "training_reward_sum": 164.0,
+      "training_deliveries": 120,
       "team_return_mean": 0.0,
       "team_return_std": 0.0,
       "success_rate": 0.0,
       "deliveries_mean": 0.0,
-      "blocked_forward_rate": 0.0006199628022318661,
+      "blocked_forward_rate": 0.00021862702229995628,
       "seeds": [
         2000000,
         2000001,
@@ -79,12 +79,12 @@
       ]
     }
   ],
-  "team_return_mean": 0.13333333333333333,
-  "team_return_std": 0.23094010767585033,
-  "success_rate": 0.06666666666666667,
-  "deliveries_mean": 0.13333333333333333,
-  "blocked_forward_rate": 0.0010839695535262836,
-  "training_reward_sum": 421.0,
-  "training_deliveries": 318,
+  "team_return_mean": 0.0,
+  "team_return_std": 0.0,
+  "success_rate": 0.0,
+  "deliveries_mean": 0.0,
+  "blocked_forward_rate": 0.0003200944627279211,
+  "training_reward_sum": 441.0,
+  "training_deliveries": 341,
   "complete": true
 }
