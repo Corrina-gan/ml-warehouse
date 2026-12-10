@@ -29,6 +29,7 @@ import torch
 
 from algorithms.REINFORCE.config import REINFORCESettings
 from algorithms.REINFORCE.reinforce import REINFORCEAgent
+from algorithms.REINFORCE.replay import OFF_POLICY_PRESET
 from environment.config import EVAL_EPISODES, MAX_STEPS, N_AGENTS, SEEDS
 from environment.environment import check_contract, make_warehouse
 from shared.episode_debug import write_episode_debug
@@ -40,6 +41,7 @@ from shared.training_utils import Episode, iterate_episode, run_episode
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = PROJECT_ROOT / "results" / "official" / "reinforce"
+OFF_POLICY_OUTPUT = PROJECT_ROOT / "results" / "reinforce_experiments" / "off_policy"
 
 
 def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, debug=True):
@@ -285,6 +287,8 @@ def _write_protocol(
 ):
     protocol = {
         "algorithm": "REINFORCE",
+        "mode": settings.mode,
+        "off_policy_replay": settings.off_policy_enabled,
         "run_seed": run_seed,
         "first_episode_seed": first_episode_seed(run_seed),
         "learning_signal": (
@@ -317,13 +321,12 @@ def _write_protocol(
         ),
         "parameter_sharing": True,
         "policy": (
-            "categorical policy over 6 actions, shared by both robots. The second "
-            "hidden layer is a GRU, so the policy carries a memory through the episode. "
+            "categorical policy over 6 actions, shared by both robots: two tanh hidden "
+            f"layers of shape {list(settings.hidden)} and a linear policy head. "
             f"The FORWARD logit starts at {settings.forward_bias:g} and is lowered to 0 "
             "across the step budget. "
-            f"The entropy coefficient stays at {settings.entropy_coef_start:g} until "
-            "deliveries are common, then falls linearly to "
-            f"{settings.entropy_coef_end:g}. "
+            f"The entropy coefficient falls linearly from {settings.entropy_coef_start:g} "
+            f"to {settings.entropy_coef_end:g}. "
             "Greedy evaluation is argmax. Forward and backward are removed when they "
             "would hit the map edge, the other robot, or a standing shelf that is "
             "not the assigned pickup. Toggle is removed unless it can pick up or put down."
@@ -337,11 +340,20 @@ def _write_protocol(
             )
         ),
         "update": (
-            f"One update per {settings.episodes_per_update} finished episode(s). Each action "
-            "is weighted by its discounted return minus the baseline. The return is summed "
-            "to the end of the episode and nothing is bootstrapped. Episodes that "
-            "delivered nothing do not move the action probabilities. Replay is off, "
-            "so each episode is used once."
+            (
+                f"On-policy Monte Carlo update per {settings.episodes_per_update} finished "
+                "episode(s) using dense shaped returns minus the baseline, followed by "
+                f"{settings.replay_updates} off-policy Self-Imitation Learning (SIL) replay "
+                f"step(s) over stored delivering episodes (replay_size={settings.replay_size}, "
+                f"replay_episodes={settings.replay_episodes}, replay_coef={settings.replay_coef:g})."
+            )
+            if settings.off_policy_enabled
+            else (
+                f"Strictly on-policy Monte Carlo update per {settings.episodes_per_update} "
+                "finished episode(s). Every episode updates the policy using its dense "
+                "shaped discounted returns minus the baseline, with no bootstrapping and "
+                "off-policy replay disabled."
+            )
         ),
         "settings": settings.as_dict(),
         "eval_episodes": eval_episodes,
@@ -401,10 +413,26 @@ def main(argv=None):
     )
     parser.add_argument("--eval-every", type=int, default=None, help="Score the greedy policy after this many steps.")
     parser.add_argument("--eval-episodes", type=int, default=EVAL_EPISODES)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--mode",
+        choices=("on-policy", "off-policy"),
+        default="on-policy",
+        help="on-policy runs strictly on-policy REINFORCE (default). off-policy adds Self-Imitation Learning (SIL) replay.",
+    )
+    parser.add_argument("--replay-size", type=int, default=None, help="Off-policy replay buffer capacity.")
+    parser.add_argument("--replay-updates", type=int, default=None, help="Off-policy replay steps per update.")
+    parser.add_argument("--replay-episodes", type=int, default=None, help="Episodes sampled per off-policy replay step.")
+    parser.add_argument("--replay-coef", type=float, default=None, help="Weight on off-policy self-imitation loss.")
+    parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
 
     changes = {}
+    if args.mode == "off-policy":
+        changes.update(OFF_POLICY_PRESET)
+    for key in ("replay_size", "replay_updates", "replay_episodes", "replay_coef"):
+        value = getattr(args, key)
+        if value is not None:
+            changes[key] = value
     if args.steps is not None:
         changes["total_env_steps"] = args.steps
     if args.eval_every is not None:
@@ -415,20 +443,24 @@ def main(argv=None):
     if args.eval_episodes < 0:
         raise ValueError("eval episodes cannot be negative")
 
+    output = args.output
+    if output is None:
+        output = OFF_POLICY_OUTPUT if settings.off_policy_enabled else DEFAULT_OUTPUT
+
     # One thread. The networks are too small for more threads to be faster,
     # and a run then does not depend on how many cores the machine has.
     torch.set_num_threads(1)
     run_seeds = SEEDS if args.seed is None else (args.seed,)
     check_contract()
-    args.output.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     scores = []
     for run_seed in run_seeds:
-        print(f"REINFORCE run seed {run_seed}, first episode seed {first_episode_seed(run_seed)}")
-        score = train_seed(run_seed, settings, args.eval_episodes, args.output)
+        print(f"REINFORCE ({settings.mode}) run seed {run_seed}, first episode seed {first_episode_seed(run_seed)}")
+        score = train_seed(run_seed, settings, args.eval_episodes, output)
         if score is not None:
             scores.append((run_seed, score))
     if scores:
-        _write_comparison(args.output / "comparison.csv", scores)
+        _write_comparison(output / "comparison.csv", scores)
         mean_return = float(np.mean([score["team_return_mean"] for _seed, score in scores]))
         print(f"mean team return across {len(scores)} seed(s): {mean_return:.2f}")
     return scores

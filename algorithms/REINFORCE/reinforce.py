@@ -16,22 +16,20 @@ the same blocked forward moves, the same blocked backward moves, and a
 toggle that cannot pick up or put down. The saved evaluation score counts
 deliveries only.
 
-The textbook update alone learns too slowly for 200 episodes, so this agent
-adds five things:
+This module separates strictly on-policy REINFORCE from the optional off-policy
+Self-Imitation Learning (SIL) replay extension in algorithms.REINFORCE.replay:
 
-1. Forward start. The policy begins with a preference for walking forward
-   (settings.forward_bias), so it covers the warehouse and meets the shared
-   rewards from the first episode. That head-start is lowered to zero across
-   the step budget. Left in place, it stayed near 2 and the greedy action
-   kept walking forward after the returns had asked for a turn.
-2. Baseline. A value network predicts the return of a state. The update uses
-   return minus prediction, which is far less noisy than the return alone.
-   The baseline is fitted to the returns themselves, so it bootstraps nothing.
-3. Entropy bonus. It keeps the policy trying different actions early on, and
-   fades so the policy is decisive when it is scored greedily.
-4. Replay is switched off. The official baseline learns each episode once.
-5. Memory. The policy network keeps a memory vector between steps, see
-   policy.py.
+1. On-policy REINFORCE (default):
+   - Updates on every finished episode using dense shaped Monte Carlo returns.
+   - Uses a learned state-value baseline V(s) fitted to the returns solely for
+     variance reduction (no bootstrapping).
+   - Smoothly decays the entropy bonus from entropy_coef_start to
+     entropy_coef_end across the step budget.
+   - Anneals the starting forward search prior (settings.forward_bias) to 0.
+   - Replay is switched off (replay_* = 0), so each episode is learned once.
+2. Optional off-policy SIL replay (replay_* > 0):
+   - Delegated cleanly to OffPolicyReplay in algorithms.REINFORCE.replay when
+     explicitly enabled via settings or `--mode off-policy`.
 """
 
 import math
@@ -43,7 +41,8 @@ import torch
 from torch.distributions import Categorical
 
 from algorithms.REINFORCE.config import REINFORCESettings
-from algorithms.REINFORCE.policy import Baseline, FeedforwardPolicy, Policy
+from algorithms.REINFORCE.policy import Baseline, FeedforwardPolicy, Policy, RecurrentPolicy
+from algorithms.REINFORCE.replay import OffPolicyReplay
 from environment.config import (
     BACKWARD,
     FORWARD,
@@ -68,12 +67,6 @@ from shared.observation import (
     network_input,
     scale_destination_offsets,
 )
-
-# Below this share of recent episodes, the entropy bonus stays at its start
-# value. A no-delivery episode never moves the action probabilities: after
-# normalisation it has the same weight as a delivery, and that walk took over
-# the greedy action.
-_DELIVERY_RATE = 0.4
 
 
 def discounted_returns(rewards, gamma):
@@ -140,11 +133,32 @@ class REINFORCEAgent:
             lr=self.settings.baseline_rate or 1e-3,
             eps=self.settings.adam_eps,
         )
-        self.replay = []
-        # Share of recent episodes that delivered. Until this is common, the
-        # policy learns only from episodes that delivered.
-        self._delivery_rate = 0.0
+        self.off_policy_replay = (
+            OffPolicyReplay(
+                self.settings.replay_size,
+                self.settings.replay_updates,
+                self.settings.replay_episodes,
+                self.settings.replay_coef,
+            )
+            if self.settings.off_policy_enabled
+            else None
+        )
         self.reset_episode()
+
+    @property
+    def is_off_policy(self) -> bool:
+        """True when optional off-policy SIL replay is enabled."""
+        return self.off_policy_replay is not None
+
+    @property
+    def mode(self) -> str:
+        """Explicit training mode label: 'on-policy' or 'off-policy-replay'."""
+        return self.settings.mode
+
+    @property
+    def replay(self):
+        """Stored replay episodes when off-policy replay is enabled, else empty."""
+        return [] if self.off_policy_replay is None else self.off_policy_replay.episodes
 
     def reset_episode(self, _observations=None):
         """Forget the last episode: empty memory."""
@@ -178,75 +192,69 @@ class REINFORCEAgent:
             raise ValueError("REINFORCE needs at least one finished episode")
         settings = self.settings
         batch = [self._prepare(episode) for episode in episodes]
-        all_features = torch.cat([data.features for data in batch])
-        all_returns = torch.cat([data.returns for data in batch])
-        delivered = [data for data in batch if data.deliveries > 0]
-        self._delivery_rate = 0.9 * self._delivery_rate + 0.1 * float(bool(delivered))
-        searching = self._delivery_rate < _DELIVERY_RATE
 
-        # Large steps and a strong entropy bonus early, small steps and a weak
-        # one late. The learning rate follows half a cosine down to a tenth.
-        # While deliveries are still rare the bonus stays at the start value,
-        # so the search does not collapse onto walking forward.
+        # Large steps early, small steps late along half a cosine to a tenth.
         progress = self._progress(env_steps)
         learning_rate = settings.learning_rate * (0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * progress)))
         for group in self.policy_optimizer.param_groups:
             group["lr"] = learning_rate
-        entropy_coef = (
-            float(settings.entropy_coef_start) if searching else self.entropy_coefficient(env_steps)
-        )
-        # The forward head-start is a search prior, not a learned preference.
-        # Hold it at the value these episodes were sampled with, then lower it
-        # for the next episode. Otherwise it stays near 2 and greedy argmax
-        # never takes the turn that reached the shelf.
+        entropy_coef = self.entropy_coefficient(env_steps)
+
+        # Hold the forward search prior at the value these episodes were sampled
+        # with during gradient steps, then anneal it toward zero for the next episode.
         collected_bias = float(self.policy.policy.bias[FORWARD].detach())
+        policy_loss, entropy, baseline_loss = self._on_policy_update(batch, entropy_coef, collected_bias)
+        if self.off_policy_replay is not None:
+            self._off_policy_update(batch, entropy_coef, collected_bias)
 
-        self.policy.train()
-        if delivered:
-            features = torch.cat([data.features for data in delivered])
-            actions = torch.cat([data.actions for data in delivered])
-            blocked = torch.cat([data.blocked for data in delivered])
-            blocked_back = torch.cat([data.blocked_back for data in delivered])
-            toggle_closed = torch.cat([data.toggle_closed for data in delivered])
-            returns = torch.cat([data.returns for data in delivered])
-            # Advantage: how much better the episode went from here than expected.
-            advantages = self._advantages(features, returns)
-            if float(returns.std()) > 1e-6:
-                # Same scale in every batch. A batch with no reward at all is left
-                # as it is, because rescaling would turn baseline error into a signal.
-                advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
-            distribution = self._distribution(features, blocked, blocked_back, toggle_closed)
-            # Raise the log-probability of each action in proportion to its advantage.
-            policy_loss = -(distribution.log_prob(actions) * advantages).mean()
-            entropy = distribution.entropy().mean()
-            self._step(self.policy_optimizer, self.policy, policy_loss - entropy_coef * entropy)
-        else:
-            blocked = torch.cat([data.blocked for data in batch])
-            blocked_back = torch.cat([data.blocked_back for data in batch])
-            toggle_closed = torch.cat([data.toggle_closed for data in batch])
-            distribution = self._distribution(all_features, blocked, blocked_back, toggle_closed)
-            policy_loss = torch.zeros((), device=self.device)
-            entropy = distribution.entropy().mean()
-            # No optimizer step. The entropy term would still move every logit
-            # toward uniform, which is a probability update on a failed episode.
-        self._hold_forward_bias(collected_bias)
-
-        baseline_loss = self._fit_baseline(all_features, all_returns)
-        if self.settings.replay_updates > 0 and self.settings.replay_size > 0:
-            self._remember(batch)
-            self._replay(entropy_coef, collected_bias)
         consumed = sum(int(data.actions.shape[1]) for data in batch)
         self._hold_forward_bias(
             float(settings.forward_bias) * (1.0 - self._progress(env_steps + consumed))
         )
 
         return {
-            "policy_loss": float(policy_loss.item()),
+            "policy_loss": policy_loss,
             "baseline_loss": baseline_loss,
-            "entropy": float(entropy.item()),
+            "entropy": entropy,
             "entropy_coef": float(entropy_coef),
-            "replay_episodes": len(self.replay),
+            "replay_episodes": 0 if self.off_policy_replay is None else len(self.off_policy_replay),
         }
+
+    def _on_policy_update(self, batch, entropy_coef, forward_logit):
+        """Strictly on-policy Monte Carlo REINFORCE update over every finished episode."""
+        features = torch.cat([data.features for data in batch])
+        actions = torch.cat([data.actions for data in batch])
+        blocked = torch.cat([data.blocked for data in batch])
+        blocked_back = torch.cat([data.blocked_back for data in batch])
+        toggle_closed = torch.cat([data.toggle_closed for data in batch])
+        returns = torch.cat([data.returns for data in batch])
+
+        advantages = self._advantages(features, returns)
+        if float(advantages.std()) > 1e-6:
+            advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+
+        self.policy.train()
+        distribution = self._distribution(features, blocked, blocked_back, toggle_closed)
+        policy_loss = -(distribution.log_prob(actions) * advantages).mean()
+        entropy = distribution.entropy().mean()
+        self._step(self.policy_optimizer, self.policy, policy_loss - entropy_coef * entropy)
+        self._hold_forward_bias(forward_logit)
+
+        baseline_loss = self._fit_baseline(features, returns)
+        return float(policy_loss.item()), float(entropy.item()), baseline_loss
+
+    def _off_policy_update(self, batch, entropy_coef, forward_logit):
+        """Optional off-policy Self-Imitation Learning (SIL) replay pass."""
+        self.off_policy_replay.remember(batch)
+        self.off_policy_replay.update(
+            policy=self.policy,
+            optimizer=self.policy_optimizer,
+            distribution_fn=self._distribution,
+            advantages_fn=self._advantages,
+            step_fn=self._step,
+            entropy_coef=entropy_coef,
+            hold_bias_fn=lambda: self._hold_forward_bias(forward_logit),
+        )
 
     def _progress(self, env_steps):
         total = float(self.settings.total_env_steps)
@@ -255,7 +263,9 @@ class REINFORCEAgent:
         return min(max(float(env_steps), 0.0), total) / total
 
     def _hold_forward_bias(self, value):
-        """Put the forward head-start back. The optimizer does not keep it."""
+        """Keep a scheduled FORWARD prior. A 0 forward_bias leaves the bias alone."""
+        if float(self.settings.forward_bias) <= 0.0:
+            return
         with torch.no_grad():
             self.policy.policy.bias[FORWARD] = float(value)
 
@@ -383,42 +393,6 @@ class REINFORCEAgent:
         self.baseline.eval()
         return total / max(updates, 1)
 
-    def _remember(self, batch):
-        """Keep the replay_size episodes with the most real deliveries."""
-        self.replay.extend(data for data in batch if data.deliveries > 0)
-        if len(self.replay) > self.settings.replay_size:
-            self.replay.sort(key=lambda data: data.deliveries)
-            self.replay = self.replay[len(self.replay) - self.settings.replay_size :]
-
-    def _replay(self, entropy_coef, forward_logit):
-        """Learn again from stored episodes, where they went better than expected."""
-        settings = self.settings
-        for _update in range(settings.replay_updates):
-            self._hold_forward_bias(forward_logit)
-            if not self.replay or settings.replay_episodes < 1:
-                return
-            # Episodes with more deliveries are drawn more often.
-            deliveries = np.asarray([data.deliveries for data in self.replay], dtype=np.float64)
-            count = min(settings.replay_episodes, len(self.replay))
-            picks = np.random.choice(len(self.replay), size=count, replace=False, p=deliveries / deliveries.sum())
-            chosen = [self.replay[int(pick)] for pick in picks]
-            features = torch.cat([data.features for data in chosen])
-            actions = torch.cat([data.actions for data in chosen])
-            blocked = torch.cat([data.blocked for data in chosen])
-            blocked_back = torch.cat([data.blocked_back for data in chosen])
-            toggle_closed = torch.cat([data.toggle_closed for data in chosen])
-            returns = torch.cat([data.returns for data in chosen])
-            changed = torch.cat([data.changed for data in chosen])
-            # Only steps that went better than expected, and only actions
-            # that changed something, are imitated.
-            weights = self._advantages(features, returns).clamp(min=0.0) * changed
-            self.policy.train()
-            distribution = self._distribution(features, blocked, blocked_back, toggle_closed)
-            imitation = -(distribution.log_prob(actions) * weights).sum() / (weights > 1e-8).sum().clamp(min=1)
-            loss = settings.replay_coef * imitation - 0.5 * entropy_coef * distribution.entropy().mean()
-            self._step(self.policy_optimizer, self.policy, loss)
-            self._hold_forward_bias(forward_logit)
-
     def save(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -439,11 +413,10 @@ class REINFORCEAgent:
 
     def _load_weights(self, checkpoint):
         state = checkpoint["policy"]
-        # Saved comparison runs use the feedforward trunk. New runs use the GRU.
-        if any(key.startswith("trunk.") for key in state) and not any(
-            key.startswith("memory.") for key in state
-        ):
-            self.policy = FeedforwardPolicy(self.settings.hidden).to(self.device)
+        if any(key.startswith("memory.") for key in state):
+            self.policy = RecurrentPolicy(self.settings.hidden, self.settings.forward_bias).to(self.device)
+        else:
+            self.policy = FeedforwardPolicy(self.settings.hidden, self.settings.forward_bias).to(self.device)
         self.policy.load_state_dict(state)
         baseline = checkpoint["baseline"]
         # Older runs stored one scalar baseline. Later runs store the value network.
