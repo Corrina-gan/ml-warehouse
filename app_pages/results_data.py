@@ -1,6 +1,6 @@
 """Best tuned scores for Q-learning, SARSA, REINFORCE, and PPO.
 
-The charts read saved files only. Each algorithm contributes the training
+The comparison reads saved scores. Each algorithm contributes the training
 seed inside its selected trial with the highest validation return. That is
 the same checkpoint the warehouse simulation plays. The seed table also
 lists the other training seeds from that trial.
@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from environment.config import (
+    ACTION_NAMES,
     ENV_ID,
     EVAL_SEEDS,
     GAMMA,
@@ -47,6 +48,26 @@ def build_report():
         "random": _load_random(),
         "long_ppo": _load_long_ppo(),
     }
+
+
+def measure_action_counts(algorithm, weights_path, weights_mtime, seeds):
+    """Count greedy choices from both robots before the movement guard runs."""
+    from analysis.saved_policy import _load
+    from shared.evaluation import evaluate
+
+    # The checkpoint timestamp is part of the results page's cache key.
+    del weights_mtime
+    choose_actions = _load(algorithm, weights_path).act_greedy
+    counts = [0] * len(ACTION_NAMES)
+
+    def count_actions(observations):
+        actions = choose_actions(observations)
+        for action in actions:
+            counts[int(action)] += 1
+        return actions
+
+    evaluate(count_actions, seeds=seeds)
+    return counts
 
 
 def judgments(report):
@@ -136,6 +157,7 @@ def _best_checkpoint(key):
         "seed": seed,
         "directory": directory,
         "eval_seeds": [int(value) for value in selected["validation_seeds"]],
+        "gamma": (selected.get("tuned") or {}).get("gamma", GAMMA),
         "folder": f"tuning/{key}/trial_{trial:02d}/seed_{seed}",
         "per_seed": list(selected.get("per_seed") or []),
     }
@@ -159,7 +181,7 @@ def _load_algorithm(name, key):
         problems.append(f"trial {chosen['trial']} seed {seed} is missing its final score")
     else:
         protocol = json.loads(protocol_path.read_text(encoding="utf-8"))
-        problems.extend(_protocol_problems(protocol, seed))
+        problems.extend(_protocol_problems(protocol, seed, chosen["gamma"]))
         summary = _read_summary(summary_path)
         if summary.get("env_id") != ENV_ID:
             problems.append(f"seed {seed} scored {summary.get('env_id', 'an unknown environment')}")
@@ -267,7 +289,7 @@ def _all_seed_rows(name, key, chosen):
     return rows
 
 
-def _protocol_problems(protocol, seed):
+def _protocol_problems(protocol, seed, expected_gamma):
     settings = protocol.get("settings") or {}
     steps = settings.get("total_env_steps", protocol.get("total_env_steps"))
     gamma = settings.get("gamma", protocol.get("gamma"))
@@ -276,8 +298,8 @@ def _protocol_problems(protocol, seed):
     if steps != TOTAL_ENV_STEPS:
         shown = "an unrecorded step count" if steps is None else f"{int(steps):,} environment steps"
         problems.append(f"seed {seed} used {shown}")
-    if gamma is not None and float(gamma) != float(GAMMA):
-        problems.append(f"seed {seed} used discount {gamma}")
+    if gamma is not None and float(gamma) != float(expected_gamma):
+        problems.append(f"seed {seed} used discount {gamma}, expected {expected_gamma}")
     if hidden is not None and tuple(hidden) != tuple(HIDDEN):
         problems.append(f"seed {seed} used hidden layers {tuple(hidden)}")
     return problems
