@@ -3,6 +3,8 @@
 
 
 
+from math import isfinite
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -174,6 +176,78 @@ def _trial_chart(frame, settings_labels, algorithm_key):
 
 
 
+
+
+def _before_after_chart(report):
+    default_label = "Default configuration"
+    tuned_label = "Tuned configuration"
+    configurations = [default_label, tuned_label]
+    comparisons = []
+    missing = []
+    for item in report:
+        baseline = next(
+            (
+                trial for trial in item["trials"]
+                if pd.to_numeric(trial.get("trial"), errors="coerce") == 0
+            ),
+            {},
+        )
+        default = pd.to_numeric(baseline.get("team_return_mean"), errors="coerce")
+        tuned = pd.to_numeric((item["best"] or {}).get("team_return_mean"), errors="coerce")
+        if isfinite(default) and isfinite(tuned):
+            comparisons.append({"Algorithm": item["name"], default_label: default, tuned_label: tuned})
+        else:
+            missing.append(item["name"])
+
+    if not comparisons:
+        st.info("The chart needs saved validation rewards for Trial 0 and a selected configuration.")
+        return
+
+    scores = pd.DataFrame(comparisons)
+    chart_data = scores.melt(
+        id_vars="Algorithm", var_name="Configuration", value_name="Reward"
+    )
+    base = alt.Chart(chart_data).encode(
+        x=alt.X(
+            "Algorithm:N", title="Reinforcement learning algorithm",
+            sort=scores["Algorithm"].tolist(), axis=alt.Axis(labelAngle=0),
+        ),
+        xOffset=alt.XOffset("Configuration:N", sort=configurations),
+        y=alt.Y("Reward:Q", title="Average validation reward", scale=alt.Scale(zero=True)),
+        tooltip=[
+            "Algorithm:N",
+            "Configuration:N",
+            alt.Tooltip("Reward:Q", title="Average validation reward", format=".2f"),
+        ],
+    )
+    bars = base.mark_bar(cornerRadiusEnd=4).encode(
+        color=alt.Color(
+            "Configuration:N",
+            scale=alt.Scale(domain=configurations, range=["#E0F2F4", "#BAD6DA"]),
+            legend=alt.Legend(title=None, orient="top", symbolType="circle"),
+        )
+    )
+    labels = base.mark_text(baseline="bottom", dy=-5).encode(
+        text=alt.Text("Reward:Q", format=".2f"),
+    )
+    st.caption("Trial 0 and the selected configuration are compared on the same validation episodes.")
+    st.altair_chart((bars + labels).properties(height=340), width="stretch")
+
+    changes = scores[tuned_label] - scores[default_label]
+    improvement, improved = st.columns(2, border=True)
+    largest_gain = changes.max()
+    if largest_gain > 0:
+        leaders = scores.loc[changes.eq(largest_gain), "Algorithm"]
+        improvement.metric(
+            "Largest improvement",
+            ", ".join(leaders),
+            delta=f"{largest_gain:+.2f} average validation reward",
+        )
+    else:
+        improvement.metric("Largest improvement", "No improvement")
+    improved.metric("Algorithms improved", f"{changes.gt(0).sum()} of {len(scores)}")
+    if missing:
+        st.caption("Missing a saved default or selected validation reward for " + ", ".join(missing) + ".")
 
 
 def _command(item, stage, folder):
@@ -405,6 +479,14 @@ report = sorted(
 if not report:
     st.info("No algorithms are configured for tuning.")
 elif section == "Tuning results":
+    comparison_panel = st.expander(
+        "Model Performance Before and After Tuning",
+        key="tuning_before_after",
+        on_change="rerun",
+    )
+    if comparison_panel.open:
+        with comparison_panel:
+            _before_after_chart(report)
     _trials(report, RESULTS_FOLDER)
 else:
     _final_evaluation(report, RESULTS_FOLDER)
