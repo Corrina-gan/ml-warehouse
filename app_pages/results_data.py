@@ -57,7 +57,7 @@ def load_official_comparisons():
     }
     baseline = RESULTS / "baseline" / "random_policy_summary.csv"
     random = pd.DataFrame([_read_summary(baseline)]) if baseline.is_file() else pd.DataFrame()
-    return comparisons, random, _saved_csv(RESULTS / "ensemble" / "comparison.csv")
+    return comparisons, random
 
 
 def load_held_out_comparison(runs):

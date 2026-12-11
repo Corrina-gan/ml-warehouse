@@ -1,0 +1,5 @@
+Algorithm,Mean team return,Seed 0 mean team return,Seed 1 mean team return,Seed 2 mean team return,Overall success rate,Test episodes per training seed,Total test evaluations,First test episode seed,Last test episode seed
+SARSA,12.57,13.00,13.20,11.50,96.67%,10,30,10000000,10000009
+PPO,3.27,0.10,1.80,7.90,60.00%,10,30,10000000,10000009
+Q-learning,5.80,5.70,5.30,6.40,96.67%,10,30,10000000,10000009
+REINFORCE,0.07,0.10,0.10,0.00,6.67%,10,30,10000000,10000009

@@ -1,0 +1,6 @@
+Algorithm,Configuration,Training seeds,Evaluation episodes per seed,Total evaluation episodes,Seed 0 mean team return,Seed 1 mean team return,Seed 2 mean team return,Overall mean team return,Overall success rate
+SARSA,Default,3,10,30,13.00,13.20,11.50,12.57,96.67%
+Q-learning,Default,3,10,30,5.70,5.30,6.40,5.80,96.67%
+PPO,Default,3,10,30,0.10,1.80,7.90,3.27,60.00%
+Random policy,Untrained,,,10,,,,0.10,10.00%
+REINFORCE,Default,3,10,30,0.10,0.10,0.00,0.07,6.67%

@@ -13,7 +13,8 @@ import streamlit as st
 
 
 from analysis.tune import FINAL_EVAL_SEEDS, PROJECT_ROOT, VALIDATION_SEEDS, load_tuning, tuned_winner
-from environment.config import SEEDS
+from app_pages.validation_data import load_validation_comparison
+from environment.config import SEEDS, TUNE_ENV_STEPS
 
 
 
@@ -24,7 +25,7 @@ TRIAL_LABELS = {
     "trial": "Trial",
     "team_return_mean": "Average validation reward",
     "reward_change": "Reward change vs. trial 0",
-    "team_return_std": "Reward standard deviation",
+    "team_return_std": "Validation SD across seed means",
     "success_rate": "Success rate",
     "deliveries_mean": "Average deliveries",
     "blocked_forward_rate": "Blocked forward rate",
@@ -34,8 +35,8 @@ DETAIL_LABELS = {
     "seed_0": "Seed 0",
     "seed_1": "Seed 1",
     "seed_2": "Seed 2",
-    "training_reward_sum": "Training reward",
-    "training_deliveries": "Training deliveries",
+    "training_reward_sum": "Total training reward",
+    "training_deliveries": "Training log entries with a delivery",
     "alpha": "Step size",
     "gamma": "Discount",
     "epsilon_start": "Starting epsilon",
@@ -54,8 +55,8 @@ DETAIL_LABELS = {
 }
 PERCENT_COLUMNS = ("Success rate", "Blocked forward rate")
 SCORE_COLUMNS = (
-    "Average validation reward", "Reward change vs. trial 0", "Reward standard deviation",
-    "Average deliveries", "Training reward",
+    "Average validation reward", "Reward change vs. trial 0", "Validation SD across seed means",
+    "Average deliveries", "Total training reward", "Mean held-out reward", "Test SD across seed means",
 )
 
 
@@ -127,7 +128,7 @@ def _trial_chart(frame, settings_labels, algorithm_key):
 
 
     scored = scored.assign(
-        Highlight=scored["Selected"].map({True: "Selected best trial", False: "Other trial"})
+        Highlight=scored["Selected"].map({True: "Selected trial", False: "Other trial"})
     )
     if not scored["Selected"].any():
         highest = scored["team_return_mean"].idxmax()
@@ -144,7 +145,7 @@ def _trial_chart(frame, settings_labels, algorithm_key):
             *[alt.Tooltip(column, type="nominal", title=label) for column, label in settings_labels.items()],
         ],
     )
-    statuses = ["Selected best trial", "Highest available reward", "Other trial"]
+    statuses = ["Selected trial", "Highest available reward", "Other trial"]
     pick = alt.selection_point(name="trial_pick", fields=["trial"], toggle=False)
     bars = base.mark_bar(cornerRadiusEnd=4).encode(
         color=alt.Color(
@@ -179,7 +180,7 @@ def _trial_chart(frame, settings_labels, algorithm_key):
 
 
 def _before_after_chart(report):
-    default_label = "Default configuration"
+    default_label = "Trial 0 configuration"
     tuned_label = "Tuned configuration"
     configurations = [default_label, tuned_label]
     comparisons = []
@@ -260,12 +261,34 @@ def _command(item, stage, folder):
 
 
 
+def _default_vs_tuned():
+    st.subheader("Default baseline vs. selected tuned configuration")
+    st.caption(
+        f"Mean deliveries per episode on the same {len(VALIDATION_SEEDS)} validation episodes "
+        f"per training seed, averaged across {len(SEEDS)} seeds. Change is Tuned minus Default."
+    )
+    rows = load_validation_comparison()
+    if not rows:
+        st.info("No matching default and tuned validation scores are available.")
+        return
+    st.dataframe(
+        pd.DataFrame(rows, columns=["Algorithm", "Default", "Tuned", "Change"]),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Default": st.column_config.NumberColumn(format="%.2f"),
+            "Tuned": st.column_config.NumberColumn(format="%.2f"),
+            "Change": st.column_config.NumberColumn(format="%+.2f"),
+        },
+    )
+
+
 def _trials(report, folder):
     st.markdown("**Compare training settings**")
     st.caption(
-        "A trial is one combination of training settings, such as a learning rate and discount factor. "
-        f"Each trial uses {len(SEEDS)} training seeds and the same {len(VALIDATION_SEEDS)} validation episodes. "
-        "Trial 0 uses the default settings."
+        f"Each trial uses {len(SEEDS)} training seeds, with up to {TUNE_ENV_STEPS:,} training steps per seed "
+        f"and the same {len(VALIDATION_SEEDS)} validation episodes per seed. "
+        "Trial 0 is the search reference configuration."
     )
     choice = st.selectbox("Algorithm", [item["name"] for item in report], key="tuning_algorithm_choice")
     item = next(entry for entry in report if entry["name"] == choice)
@@ -292,6 +315,9 @@ def _trials(report, folder):
             delta = trial.get("reward_change")
             if pd.notna(delta):
                 st.caption(f"{delta:+.3f} average validation reward compared with Trial 0.")
+            if "team_return_mean" in frame and frame["team_return_mean"].count() > 1:
+                if frame["team_return_mean"].nunique() == 1:
+                    st.caption("All scored trials tied on mean validation reward. The trial shown is the saved selection.")
         fields = ("team_return_mean", "success_rate", "deliveries_mean", "blocked_forward_rate")
         for column, field in zip(st.columns(len(fields)), fields):
             value = pd.to_numeric(best.get(field), errors="coerce")
@@ -361,8 +387,8 @@ def _trials(report, folder):
         _table(_trial_table(frame, {
             "trial": "Trial",
             **seed_labels,
-            "training_reward_sum": "Training reward",
-            "training_deliveries": "Training deliveries",
+            "training_reward_sum": DETAIL_LABELS["training_reward_sum"],
+            "training_deliveries": DETAIL_LABELS["training_deliveries"],
         }), highlight=frame["Selected"])
 
 
@@ -375,8 +401,9 @@ def _trials(report, folder):
 def _final_evaluation(report, folder):
     st.subheader("Test the selected settings on separate episodes")
     st.caption(
-        f"The final test replays the selected checkpoints on {len(FINAL_EVAL_SEEDS)} separate episodes. "
-        "Validation scores choose the settings. Final test scores show how those settings perform on new episodes."
+        f"The final test evaluates each selected checkpoint on {len(FINAL_EVAL_SEEDS)} held-out episodes per "
+        f"training seed ({len(FINAL_EVAL_SEEDS) * len(SEEDS)} evaluations per algorithm). "
+        "The test uses the saved weights, and its episode seeds are separate from validation."
     )
     finished = [item for item in report if item["final"]]
     st.write(f"**Final tests saved · {len(finished)} of {len(report)} algorithms**")
@@ -390,12 +417,12 @@ def _final_evaluation(report, folder):
             {
                 "Algorithm": item["name"],
                 "Selected trial": int(item["final"]["trial"]),
-                "Average test reward": float(item["final"]["team_return_mean"]),
-                "Reward standard deviation": float(item["final"]["team_return_std"]),
+                "Mean held-out reward": float(item["final"]["team_return_mean"]),
+                "Test SD across seed means": float(item["final"]["team_return_std"]),
             }
             for item in finished
         ])
-        scores["Result"] = scores["Average test reward"].rank(method="min", ascending=False).map(
+        scores["Result"] = scores["Mean held-out reward"].rank(method="min", ascending=False).map(
             lambda rank: f"Reward rank {int(rank)}"
         )
         best_rows = scores["Algorithm"].eq(winner["name"]) if winner is not None else None
@@ -408,8 +435,8 @@ def _final_evaluation(report, folder):
         else:
             final = winner["final"]
             st.caption(
-                f"{winner['name']} is the best tuned result, "
-                f"with team return {float(final['team_return_mean']):.2f}."
+                f"{winner['name']} has the highest mean held-out reward at "
+                f"{float(final['team_return_mean']):.2f} deliveries per episode."
             )
         for item in finished:
             final = item["final"]
@@ -487,6 +514,7 @@ elif section == "Tuning results":
     if comparison_panel.open:
         with comparison_panel:
             _before_after_chart(report)
+            _default_vs_tuned()
     _trials(report, RESULTS_FOLDER)
 else:
     _final_evaluation(report, RESULTS_FOLDER)

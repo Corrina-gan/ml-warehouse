@@ -303,29 +303,23 @@ def _show_saved_comparison(frame):
 
 
 def _default_comparison_section():
-    scores, random, ensemble = load_official_comparisons()
-    with st.expander("Default configurations, Random, and Ensemble"):
-        st.caption(
-            "Held-out scores for the default configurations. Random uses its saved baseline evaluation. "
-            "The ensemble votes using the default policies."
-        )
-        trained = {**scores, "Ensemble": ensemble}
+    # A running Streamlit session may still have the older loader with an ensemble result.
+    scores, random, *_ = load_official_comparisons()
+    with st.expander("Default configurations and random baseline"):
+        st.caption("Held-out scores for the default configurations and the random policy.")
         matched = (
-            set.intersection(*(set(frame["seed"].dropna()) for frame in trained.values()))
-            if all("seed" in frame for frame in trained.values())
+            set.intersection(*(set(frame["seed"].dropna()) for frame in scores.values()))
+            if scores and all("seed" in frame for frame in scores.values())
             else set()
         )
         if matched:
-            scores = {name: frame.loc[frame["seed"].isin(matched)] for name, frame in trained.items()}
+            scores = {name: frame.loc[frame["seed"].isin(matched)] for name, frame in scores.items()}
             st.caption("Matched training seeds " + ", ".join(map(str, sorted(matched))) + ".")
-        else:
-            st.info("The ensemble needs saved scores for the same training seeds as the individual algorithms.")
         frame = _comparison_table({**scores, "Random": random})
         _show_saved_comparison(frame)
-        chart = alt.Chart(frame.dropna(subset=["Mean team reward"])).mark_bar().encode(
+        chart = alt.Chart(frame.dropna(subset=["Mean team reward"])).mark_bar(color="#21867A").encode(
             y=alt.Y("Algorithm:N", sort="-x", title=None),
             x=alt.X("Mean team reward:Q"),
-            color=alt.condition(alt.datum.Algorithm == "Ensemble", alt.value("#D97706"), alt.value("#21867A")),
             tooltip=["Algorithm:N", alt.Tooltip("Mean team reward:Q", format=".3f")],
         ).properties(height=250)
         st.altair_chart(chart, width="stretch")
@@ -481,34 +475,36 @@ def _held_out_results(runs, random_floor):
             width="stretch",
             column_config={"Mean team return": st.column_config.NumberColumn(format="%.2f")},
         )
-    with st.expander("Default vs. tuned configurations", expanded=True):
-        _default_vs_tuned(frame)
+
+
+    _default_vs_tuned(frame)
 
 
 def _default_vs_tuned(held_out):
-    defaults = load_default_test_returns()
-    paired = held_out.loc[held_out["Algorithm"].isin(defaults)].copy()
-    if paired.empty:
-        st.info("No matching default and tuned held-out scores are available.")
-        return
-    st.caption(
-        "Mean team return per episode on the same held-out episodes and training seeds. "
-        "Change is the tuned score minus the default score."
-    )
-    paired = paired.rename(columns={"Trial": "Tuned trial", "Mean team return": "Tuned"})
-    paired["Default"] = paired["Algorithm"].map(defaults)
-    paired["Change"] = paired["Tuned"] - paired["Default"]
-    st.dataframe(
-        paired[["Algorithm", "Tuned trial", "Default", "Tuned", "Change"]],
-        hide_index=True,
-        width="stretch",
-        column_config={
-            "Tuned trial": st.column_config.NumberColumn(format="%d"),
-            "Default": st.column_config.NumberColumn(format="%.2f"),
-            "Tuned": st.column_config.NumberColumn(format="%.2f"),
-            "Change": st.column_config.NumberColumn(format="%+.2f"),
-        },
-    )
+    with st.expander("Default vs. tuned configurations", expanded=True):
+        st.caption(
+            "Mean deliveries per episode on the same ten held-out episodes for each of three training seeds. "
+            "Change is Tuned minus Default, calculated before rounding."
+        )
+        defaults = load_default_test_returns()
+        paired = held_out.loc[held_out["Algorithm"].isin(defaults)].copy()
+        if paired.empty:
+            st.info("No matching default and tuned held-out scores are available.")
+            return
+        paired = paired.rename(columns={"Trial": "Tuned trial", "Mean team return": "Tuned"})
+        paired["Default"] = paired["Algorithm"].map(defaults)
+        paired["Change"] = paired["Tuned"] - paired["Default"]
+        st.dataframe(
+            paired[["Algorithm", "Tuned trial", "Default", "Tuned", "Change"]],
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Tuned trial": st.column_config.NumberColumn(format="%d"),
+                "Default": st.column_config.NumberColumn(format="%.2f"),
+                "Tuned": st.column_config.NumberColumn(format="%.2f"),
+                "Change": st.column_config.NumberColumn(format="%+.2f"),
+            },
+        )
 
 
 def _results_table(report):
@@ -965,5 +961,5 @@ with st.expander("How the algorithms were compared"):
         )
     st.caption(
         "The warehouse simulation plays the selected validation checkpoint for each algorithm. "
-        "Default runs and the ensemble have their own comparison sections."
+        "The default runs appear in the baseline comparison."
     )
