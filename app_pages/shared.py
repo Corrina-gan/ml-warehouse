@@ -171,7 +171,11 @@ elif section == "Training":
             "that stays on the same cell, or a step back onto the cell just left, "
             "pays −0.05. A pickup, a store, and a delivery are left out of that "
             "charge. A successful delivery stays the warehouse reward of 1.00, "
-            "paid to the robot on the goal, and the bonus does not add another 1."
+            "paid to the robot on the goal, and the bonus does not add another 1. "
+            "These additional rewards guide the robots towards completing delivery tasks "
+            "and returning unwanted shelves to storage. They are used during training only. "
+            "Model evaluation uses the original environment reward to measure actual "
+            "delivery performance."
         )
 
     with st.expander("Network settings and episode behavior"):

@@ -13,7 +13,7 @@ page = st.navigation(
     [
         st.Page(
             "app_pages/analysis.py",
-            title="Exploratory data analysis",
+            title="Warehouse overview",
             icon=":material/query_stats:",
             default=True,
         ),
@@ -112,8 +112,8 @@ st.html("""
 """)
 
 page_intros = {
-    "Exploratory data analysis": ("#0F766E", "Explore what the robots can do and how often random actions lead to a delivery."),
-    "Warehouse simulation": ("#B45309", "Watch robots before and after training, or request specific shelves and see how the trained policy responds."),
+    "Warehouse overview": ("#0F766E", "Explore what the robots can do and how often random actions lead to a delivery."),
+    "Warehouse simulation": ("#B45309", "Watch robots before and after training, click shelves to request them, or play all four policies from the same starting layout."),
     "Results and comparison": ("#1D4ED8", "Compare tuned policies on shared held-out episodes and inspect their validation and training results."),
     "Best Algorithm": ("#4338CA", "See which policy leads on the held-out test and which checkpoint earned the highest validation reward."),
     "Reliability checks": ("#9D174D", "Compare delivery performance by robot and shelf region, and inspect pickup and load errors."),

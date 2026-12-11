@@ -25,9 +25,14 @@ POLICY_FILES = {
 
 ROBOT_COLORS = ("#b9470f", "#205ab7", "#087f78", "#6b3fa0", "#b45309", "#be185d")
 ROBOT_TINTS = ("#feecd5", "#deebff", "#d5f5f2", "#f3e8ff", "#ffedd5", "#fce7f3")
+# Lighter than the robot body, one colour per robot.
+SENSOR_COLORS = ("#14b8a6", "#eab308", "#087f78", "#6b3fa0", "#b45309", "#be185d")
 DIRECTION_NAMES = ("up", "down", "left", "right")
 # Degrees clockwise from up, in the same order.
 DIRECTION_ANGLES = (0, 180, 270, 90)
+# rware-tiny-2ag-v2 observes a square of this radius around each robot.
+# The square is aligned to the grid. Facing does not rotate it.
+SENSOR_RANGE = 1
 
 
 ALGORITHMS = ("Q-learning", "SARSA", "REINFORCE", "PPO")
@@ -205,6 +210,252 @@ def _paused(before, after):
     _draw(before, after)
 
 
+def show_all_four():
+    """Play the four saved policies on one shared episode seed."""
+    st.session_state.setdefault("four_step", 0)
+    st.session_state.setdefault("four_playing", False)
+    st.session_state.setdefault("four_seed", 0)
+    st.session_state.setdefault("four_speed", "Normal")
+    if st.session_state["four_speed"] not in SPEEDS:
+        st.session_state["four_speed"] = "Normal"
+
+    def reset_view():
+        st.session_state["four_step"] = 0
+        st.session_state["four_playing"] = False
+        st.session_state["four_pending_steps"] = 0
+        _close_four(st.session_state.get("four_runners"))
+        st.session_state["four_runners"] = None
+
+    with st.container(border=True):
+        speed_col, seed_col = st.columns([2, 1.5])
+        with speed_col:
+            st.segmented_control(
+                "Playback speed", SPEEDS, key="four_speed", required=True, width="content",
+                help="Changes how fast the four replays run on screen.",
+            )
+        with seed_col:
+            st.number_input(
+                "Episode seed", min_value=0, max_value=99, key="four_seed",
+                on_change=reset_view,
+                help="All four policies start from this same layout.",
+            )
+    checkpoints = []
+    missing = []
+    for algorithm in ALGORITHMS:
+        checkpoint = _checkpoint(algorithm)
+        if checkpoint is None:
+            missing.append(algorithm)
+        else:
+            checkpoints.append((algorithm, checkpoint))
+    if missing:
+        verb = "has" if len(missing) == 1 else "have"
+        st.info(
+            f"{_join_names(missing)} {verb} no saved 100,000-step policy, so the four grids cannot play.",
+            icon=":material/info:",
+        )
+        return
+    episode_seed = int(st.session_state["four_seed"])
+    key = (
+        episode_seed,
+        tuple((name, str(path), path.stat().st_mtime_ns) for name, (_, path, _) in checkpoints),
+    )
+    runners = st.session_state.get("four_runners")
+    if runners is not None and runners["key"] != key:
+        _close_four(runners)
+        runners = None
+        st.session_state["four_runners"] = None
+        st.session_state["four_step"] = 0
+        st.session_state["four_playing"] = False
+    pending = int(st.session_state.pop("four_pending_steps", 0))
+    if st.session_state["four_playing"] or pending or runners is not None:
+        if runners is None:
+            try:
+                runners = _open_four(checkpoints, episode_seed, key)
+            except ModuleNotFoundError as exc:
+                if exc.name != "torch":
+                    raise
+                st.error("REINFORCE and PPO need PyTorch in the environment that runs this app.")
+                return
+            st.session_state["four_runners"] = runners
+        for _ in range(pending):
+            if not _four_finished(runners):
+                _advance_four(runners)
+            st.session_state["four_step"] = _four_length(runners)
+    if runners is None:
+        opening = _opening_episode(episode_seed)
+        episodes = [opening for _ in ALGORITHMS]
+        names = list(ALGORITHMS)
+    else:
+        episodes = [runner.episode() for runner in runners["runners"]]
+        names = runners["names"]
+    length = _episodes_length(episodes)
+    st.session_state["four_step"] = min(int(st.session_state["four_step"]), length)
+    playing = st.session_state["four_playing"]
+    step_now = int(st.session_state["four_step"])
+    with st.container(horizontal=True, border=True):
+        st.button(
+            "Play", type="primary", icon=":material/play_arrow:",
+            disabled=playing, on_click=_play_four, args=(length,),
+        )
+        st.button("Pause", icon=":material/pause:", disabled=not playing, on_click=_pause_four)
+        st.button(
+            "Reset", icon=":material/replay:",
+            disabled=step_now == 0 and not playing, on_click=_reset_four,
+        )
+        st.button("Step", icon=":material/skip_next:", on_click=_step_four, args=(length,))
+    st.caption("Each grid plays that algorithm's saved policy from the same starting positions and shelf requests.")
+    if st.session_state["four_playing"]:
+        _four_players()[st.session_state["four_speed"]](names, episodes)
+    else:
+        _four_paused(names, episodes)
+
+
+def _join_names(names):
+    names = list(names)
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]}"
+    return f"{', '.join(names[:-1])}, and {names[-1]}"
+
+
+def _open_four(checkpoints, seed, key):
+    opened = []
+    try:
+        for algorithm, (_, path, _) in checkpoints:
+            opened.append(_start_runner(algorithm, seed, str(path), "after"))
+    except Exception:
+        for runner in opened:
+            runner.close()
+        raise
+    return {"key": key, "names": [name for name, _ in checkpoints], "runners": opened}
+
+
+def _close_four(runners):
+    if not runners:
+        return
+    for runner in runners.get("runners", ()):
+        runner.close()
+
+
+def _advance_four(runners):
+    for runner in runners["runners"]:
+        if not runner.done:
+            runner.advance()
+
+
+def _four_finished(runners):
+    return all(runner.done for runner in runners["runners"])
+
+
+def _four_length(runners):
+    return _episodes_length([runner.episode() for runner in runners["runners"]])
+
+
+def _episodes_length(episodes):
+    return min(len(episode["frames"]) for episode in episodes) - 1
+
+
+def _tick_four(names, episodes, speed):
+    seconds, steps = PLAYBACK[speed]
+    runners = st.session_state.get("four_runners")
+    step = int(st.session_state.get("four_step", 0))
+    if runners is not None:
+        while _four_length(runners) < step + steps and not _four_finished(runners):
+            _advance_four(runners)
+        names = runners["names"]
+        episodes = [runner.episode() for runner in runners["runners"]]
+    nxt = min(step + steps, _episodes_length(episodes))
+    st.session_state["four_step"] = nxt
+    _draw_four(names, episodes, nxt - step, seconds)
+    time.sleep(SEND_PAUSE)
+    if nxt == step:
+        st.session_state["four_playing"] = False
+        st.rerun()
+
+
+def _refresh_four(speed):
+    seconds, steps = PLAYBACK[speed]
+    return seconds * steps
+
+
+@st.fragment(run_every=_refresh_four("Slow"))
+def _playing_four_slow(names, episodes):
+    _tick_four(names, episodes, "Slow")
+
+
+@st.fragment(run_every=_refresh_four("Normal"))
+def _playing_four_normal(names, episodes):
+    _tick_four(names, episodes, "Normal")
+
+
+@st.fragment(run_every=_refresh_four("Fast"))
+def _playing_four_fast(names, episodes):
+    _tick_four(names, episodes, "Fast")
+
+
+def _four_players():
+    return {"Slow": _playing_four_slow, "Normal": _playing_four_normal, "Fast": _playing_four_fast}
+
+
+@st.fragment
+def _four_paused(names, episodes):
+    _draw_four(names, episodes)
+
+
+def _play_four(length):
+    if length > 0 and int(st.session_state.get("four_step", 0)) >= length:
+        st.session_state["four_step"] = 0
+    st.session_state["four_playing"] = True
+
+
+def _pause_four():
+    st.session_state["four_playing"] = False
+
+
+def _reset_four():
+    st.session_state["four_step"] = 0
+    st.session_state["four_playing"] = False
+
+
+def _step_four(length):
+    st.session_state["four_playing"] = False
+    step = int(st.session_state.get("four_step", 0))
+    if step < length:
+        st.session_state["four_step"] = step + 1
+    else:
+        st.session_state["four_pending_steps"] = 1
+
+
+def _draw_four(names, episodes, steps=0, seconds=0.0):
+    length = _episodes_length(episodes)
+    st.slider(
+        "Replay step", min_value=0, max_value=max(length, 1), key="four_step",
+        disabled=length == 0,
+        help="Scrub through steps that have already been recorded.",
+    )
+    step = min(int(st.session_state["four_step"]), length)
+    st.caption(f"Viewing step {step}" if length else "Step 0 · Press Play or Step to begin.")
+    left, right = st.columns(2, border=True)
+    seats = (left, right, left, right)
+    for name, episode, seat in zip(names, episodes, seats):
+        with seat:
+            _four_panel(name, episode, step, steps, seconds)
+
+
+def _four_panel(title, episode, step, steps=0, seconds=0.0):
+    frames = episode["frames"]
+    frame = frames[step]
+    _, _, deliveries = _score_so_far(episode, step)
+    st.markdown(f"**{title}**")
+    st.html(_image_html(
+        render(episode["layout"], frame, frames[:step], steps, seconds, catalog=_tiny_layout(episode["layout"])),
+        title,
+        len(frame["agents"]),
+    ))
+    st.caption(f"Shelves delivered so far: {deliveries}")
+
+
 def _episode_length(before, after):
     return min(len(before["frames"]), len(after["frames"])) - 1
 
@@ -272,6 +523,7 @@ def _panel(title, episode, step, steps=0, seconds=0.0):
         title,
         len(frame["agents"]),
     ))
+    st.caption(sensor_note(frame, frames[0]))
     if catalog:
         shelf_ids = [
             code for shelf, code in zip(frame["shelves"], _shelf_codes(frames[0]))
@@ -283,7 +535,7 @@ def _panel(title, episode, step, steps=0, seconds=0.0):
         ]
     reward, lifted, count = st.columns(3)
     reward.metric("Reward", _count_text(total_reward), border=True,
-                  help="Total reward points earned by the robots so far.")
+                  help="Warehouse delivery reward so far. Training bonuses are not included.")
     lifted.metric("Pickups", pickups, border=True,
                   help="Times either robot lifted a shelf, counted through this step.")
     count.metric("Shelves delivered", deliveries, border=True,
@@ -702,6 +954,9 @@ STYLE = """
 .wv > .goal { transform: scale(.78); background: #202b3e; color: white; border-top: .11rem solid #f0b844;
   box-shadow: 0 2px 2px #25203155; font: 800 calc(25cqw / var(--c))/1 system-ui; }
 .wv > .shelf { background: #5144c9; border: 1px solid #675ee4; box-shadow: inset 0 -3px #352a9c; }
+.wv > .shelf.picked-0 { box-shadow: 0 0 0 3px #ffffff, 0 0 0 7px #5dfff6; }
+.wv > .shelf.picked-1 { box-shadow: 0 0 0 3px #ffffff, 0 0 0 7px #ffe14a; }
+.wv > .shelf.miss { outline: 4px dashed #ff4d8d; outline-offset: 9px; }
 .wv > .shelf::before { content: ""; position: absolute; inset: 28% 13%; border-block: 1px solid #b4afff; }
 .wv .parcel { position: absolute; inset: -1px; display: grid; place-items: center;
   border-radius: inherit; border: 1px solid #8b5319; outline: 1px dashed #087f78; outline-offset: 2px;
@@ -710,6 +965,18 @@ STYLE = """
   box-shadow: inset 0 -3px #864b1855; }
 .wv .parcel-label { padding: 8%; border-radius: 2px; color: white; background: #086760;
   font: 800 calc(29cqw / var(--c))/1 ui-monospace, monospace; }
+.wv > .sensor { z-index: 1; width: calc(300% / var(--c)); height: calc(300% / var(--r));
+  border: 2px solid var(--sensor); border-radius: 8%; pointer-events: none;
+  background: color-mix(in srgb, var(--sensor) 22%, transparent); }
+.wv > .sensor-0 { --sensor: #14b8a6; }
+.wv > .sensor-1 { --sensor: #eab308; }
+.wv > .sensor-2 { --sensor: #087f78; }
+.wv > .sensor-3 { --sensor: #6b3fa0; }
+.wv > .unseen { z-index: 5; pointer-events: none; border: .12rem dashed #9f1239; border-radius: 18%;
+  background: color-mix(in srgb, #9f1239 14%, transparent); }
+.wv > .unseen::after { content: "Out"; position: absolute; top: 5%; left: 50%; transform: translateX(-50%);
+  padding: 0 8%; border-radius: 3px; color: white; background: #9f1239;
+  font: 800 calc(20cqw / var(--c))/1.15 system-ui; }
 .wv > .robot { z-index: 2; }
 .wv > .robot > .body { position: absolute; inset: 13% 12%; border-radius: 23%;
   border: 1px solid #263345; background: linear-gradient(145deg, #ffffff45, transparent 60%), var(--k);
@@ -725,21 +992,111 @@ STYLE = """
 .wv-key, .wv-robots { display: flex; flex-wrap: wrap; gap: .45rem; color: #25243b; font-size: .75rem; }
 .wv-key { padding: .6rem .75rem; background: #f2f0fb; border: 1px solid #dedcf0; border-radius: .6rem; }
 .wv-key span, .wv-robots span { display: inline-flex; gap: .35rem; align-items: center; }
-.wv-key i, .wv-robots i { width: .7rem; height: .7rem; border-radius: 25%; background: var(--swatch); }
+.wv-key i, .wv-robots i { width: .7rem; height: .7rem; border-radius: 25%; background: var(--swatch);
+  box-shadow: inset 0 0 0 2px var(--edge, transparent); }
 .wv-robots span { flex: 1; justify-content: space-between; min-width: max-content; padding: .4rem .55rem;
   border-radius: .4rem; background: var(--tint); }
 .wv-robots b { display: inline-flex; align-items: center; gap: .35rem; }
 </style>
 """
-LEGEND = STYLE + (
-    '<div class="wv-key">'
-    '<span><i style="--swatch:#b9470f"></i>Robot 1</span>'
-    '<span><i style="--swatch:#205ab7"></i>Robot 2</span>'
-    '<span><i style="--swatch:#f5c065"></i>Gold parcel · requested shelf</span>'
-    '<span><i style="--swatch:#5144c9"></i>Purple · storage shelf</span>'
-    '<span><i style="--swatch:#202b3e"></i>GOAL · delivery dock</span>'
-    '<span>Light bar shows facing direction</span></div>'
-)
+def sensor_note(frame, opening):
+    """Say which requested shelves sit outside each robot's sensor."""
+    codes = _shelf_codes(opening) if opening is not None else []
+    requested = [
+        (index, shelf) for index, shelf in enumerate(frame["shelves"]) if _asked_for(shelf)
+    ]
+    if not requested:
+        return "Each colored square is that robot's 3 by 3 sensor. Nothing is requested at this step."
+    hidden = [
+        tuple(
+            _shelf_label(shelf, index, codes)
+            for index, shelf in requested
+            if _outside_sensor(robot, shelf)
+        )
+        for robot in frame["agents"]
+    ]
+    if not any(hidden):
+        return "Every requested shelf is inside both 3 by 3 sensors."
+    if all(hidden) and len(set(hidden)) == 1:
+        rings = "The dashed ring is" if len(hidden[0]) == 1 else "Each dashed ring is"
+        return (
+            f"Neither robot can see {_list_names(hidden[0])}. "
+            f"{rings} a requested shelf outside both 3 by 3 sensors."
+        )
+    sentences = [
+        f"Robot {index + 1} cannot see {_list_names(names)}"
+        for index, names in enumerate(hidden)
+        if names
+    ]
+    return ". ".join(sentences) + "."
+
+
+def _shelf_label(shelf, index, codes):
+    code = shelf.get("code") or (codes[index] if index < len(codes) else "")
+    return code or f"column {shelf['x']}, row {shelf['y']}"
+
+
+def _list_names(names):
+    names = list(names)
+    if len(names) == 1:
+        return names[0]
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]}"
+    return f"{', '.join(names[:-1])}, and {names[-1]}"
+
+
+def _outside_sensor(robot, shelf):
+    return max(abs(shelf["x"] - robot["x"]), abs(shelf["y"] - robot["y"])) > SENSOR_RANGE
+
+
+def _add_sensor(add, frame, played):
+    """Move a 3 by 3 square with every robot across the played steps."""
+    size = 2 * SENSOR_RANGE + 1
+    for robot_index, robot in enumerate(frame["agents"]):
+        path = [earlier["agents"][robot_index] for earlier in played]
+        # The square is three cells wide, so a one-cell step is one third of its size.
+        color = SENSOR_COLORS[robot_index % len(SENSOR_COLORS)]
+        add(
+            f"sensor sensor-{robot_index}",
+            robot["x"] - SENSOR_RANGE,
+            robot["y"] - SENSOR_RANGE,
+            [
+                "transform:translate("
+                f"{(point['x'] - robot['x']) * 100 / size:g}%,"
+                f"{(point['y'] - robot['y']) * 100 / size:g}%)"
+                for point in path
+            ],
+            "",
+            f"--sensor:{color};border-color:{color};background:color-mix(in srgb,{color} 22%,transparent);",
+        )
+
+
+def _add_unseen(add, frame, played):
+    """Ring a requested shelf while it sits outside every robot's sensor."""
+    if not frame["agents"]:
+        return
+    shelf_count = len(frame["shelves"])
+    for index in range(shelf_count):
+        shelf = frame["shelves"][index]
+        path = [earlier["shelves"][index] for earlier in played]
+        outside = [
+            _asked_for(point) and all(_outside_sensor(robot, point) for robot in earlier["agents"])
+            for point, earlier in zip(path, played)
+        ]
+        if not any(outside):
+            continue
+        add(
+            "unseen",
+            shelf["x"],
+            shelf["y"],
+            [
+                "transform:translate("
+                f"{(point['x'] - shelf['x']) * 100:g}%,"
+                f"{(point['y'] - shelf['y']) * 100:g}%);"
+                f"opacity:{int(hidden)}"
+                for point, hidden in zip(path, outside)
+            ],
+        )
 
 
 @st.cache_data(show_spinner=False)
@@ -762,9 +1119,15 @@ def _legend(agent_count):
         f"{robots}"
         '<span><i style="--swatch:#f5c065"></i>Gold parcel · requested shelf</span>'
         '<span><i style="--swatch:#5144c9"></i>Purple · storage shelf</span>'
-        '<span><i style="--swatch:#202b3e"></i>GOAL · delivery dock</span>'
+        '<span><i style="--swatch:#202b3e"></i>GOAL · workstation, not in the sensor</span>'
+        '<span><i style="--swatch:#14b8a6"></i>Turquoise square · robot 1 sensor</span>'
+        '<span><i style="--swatch:#eab308"></i>Yellow square · robot 2 sensor</span>'
+        '<span><i style="--swatch:#fff;border:.12rem dashed #9f1239;box-shadow:none"></i>Dashed ring · requested shelf outside both sensors</span>'
         "<span>Light bar shows facing direction</span></div>"
     )
+
+
+LEGEND = _legend(N_AGENTS)
 
 
 def _robot_status(frame):
@@ -792,7 +1155,7 @@ def _tiny_layout(layout):
     return int(layout["rows"]) == GRID_ROWS and int(layout["cols"]) == GRID_COLS
 
 
-def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None, catalog=True):
+def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None, catalog=True, picks=None):
     """The grid as HTML: floor, goals, shelves, and both robots.
 
     before holds every earlier frame of the episode, oldest first. With
@@ -808,11 +1171,12 @@ def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None, 
     rules = []
     parts = []
 
-    def add(kind, x, y, looks, inner="", fixed=""):
+    def add(kind, x, y, looks, inner="", fixed="", attrs=""):
         rule, style = _motion(looks, seconds)
         if rule:
             rules.append(rule)
-        parts.append(f'<div class="{kind}" style="--x:{x};--y:{y};{fixed}{style}">{inner}</div>')
+        extra = f" {attrs}" if attrs else ""
+        parts.append(f'<div class="{kind}"{extra} style="--x:{x};--y:{y};{fixed}{style}">{inner}</div>')
 
     for y, row in enumerate(layout["highways"]):
         for x, aisle in enumerate(row):
@@ -820,6 +1184,8 @@ def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None, 
                 add("floor", x, y, [""])
     for x, y in layout["goals"]:
         add("goal", x, y, [""], "GOAL")
+
+    _add_sensor(add, frame, played)
 
     for index, robot in enumerate(frame["agents"]):
         path = [earlier["agents"][index] for earlier in played]
@@ -855,8 +1221,15 @@ def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None, 
             code = target_code if shelf.get("highlight") else ""
         parcel_label = f'<span class="parcel-label">{escape(code)}</span>' if code else ""
         path = [earlier["shelves"][index] for earlier in played]
+        kind = "shelf"
+        if picks and code and code in picks:
+            owner = int(picks[code])
+            kind = f"shelf picked picked-{owner}"
+            if owner < len(frame["agents"]) and _outside_sensor(frame["agents"][owner], shelf):
+                kind += " miss"
+        attrs = f'data-code="{escape(code)}" title="{escape(code)}"' if code else ""
         add(
-            "shelf",
+            kind,
             shelf["x"],
             shelf["y"],
             [
@@ -869,7 +1242,10 @@ def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None, 
                 for point, cells in zip(path, loaded)
             ],
             f'<div class="parcel">{parcel_label}</div>',
+            attrs=attrs,
         )
+
+    _add_unseen(add, frame, played)
 
     for index, earlier in enumerate(recent):
         ages = range(start - index, len(recent) - index)
