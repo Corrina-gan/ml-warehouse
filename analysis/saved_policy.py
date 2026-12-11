@@ -4,7 +4,9 @@ A reliability check scores a policy that was already trained. It does not
 mix the three run seeds into one agent. The tuned checkpoint is the
 training seed with the highest validation return inside the selected
 trial, the same file the results page and the warehouse simulation play.
-``load_policy`` still reads the original default run in results/official.
+``load_policy`` and ``load_baseline_policy`` read the original default
+run in results/official. ``load_baseline_policy`` returns that run in
+the same shape as ``load_tuned_policy``.
 """
 
 import json
@@ -85,6 +87,20 @@ def load_tuned_policy(key, results=RESULTS):
         spec = _spec(key)
         raise FileNotFoundError(f"no tuned {spec['name']} checkpoint under results/tuning")
     return _load(key, chosen["path"]), chosen
+
+
+def load_baseline_policy(key, run_seed=0, results=RESULTS):
+    """The greedy agent from the default official checkpoint, and that selection."""
+    agent, path = load_policy(key, run_seed, results)
+    spec = _spec(key)
+    return agent, {
+        "name": spec["name"],
+        "key": spec["key"],
+        "trial": None,
+        "seed": int(run_seed),
+        "path": path,
+        "tuned": {},
+    }
 
 
 def _seed_rank(item):
