@@ -4,6 +4,7 @@ import time
 
 import streamlit as st
 
+from app_pages.shelf_grid import shelf_click_grid
 from app_pages.warehouse_view import (
     ALGORITHMS,
     LEGEND,
@@ -15,11 +16,15 @@ from app_pages.warehouse_view import (
     _frame_caption,
     _image_html,
     _load_agent,
+    _opening_episode,
+    _outside_sensor,
     _refresh,
     _robot_status,
     _score_so_far,
+    _shelf_codes,
     record_episode,
     render,
+    sensor_note,
 )
 from environment.config import MAX_STEPS
 from shared.chosen_shelf import play_shelf_plan
@@ -35,7 +40,9 @@ def show_shelf_request():
     st.session_state.setdefault("shelf_playing", False)
     st.session_state.setdefault("shelf_request_error", "")
     st.session_state.setdefault("shelf_request_choice", "No")
-    st.session_state.setdefault("shelf_which_robot", "Robot 1")
+    st.session_state.setdefault("shelf_choice_1", [])
+    st.session_state.setdefault("shelf_choice_2", [])
+    st.session_state.setdefault("shelf_choice_version", 0)
     st.session_state.setdefault("shelf_assignments", None)
     st.session_state.setdefault("shelf_speed", "Normal")
     st.session_state.setdefault("shelf_episode_seed", 0)
@@ -82,6 +89,11 @@ def show_shelf_request():
         )
         if st.session_state["shelf_request_choice"] == "Yes":
             _request_form(catalog)
+            st.caption(
+                "Click a shelf in the delivery arena. A second click removes it. "
+                "A bright turquoise line is robot 1. A bright yellow line is robot 2. "
+                "A pink dashed line means that robot cannot see the shelf."
+            )
         else:
             st.caption("The warehouse chooses the shelves, and both robots can move.")
         with st.expander("Shelf IDs on this grid"):
@@ -98,12 +110,7 @@ def show_shelf_request():
         return
 
     if not st.session_state["shelf_submitted"]:
-        with arena:
-            st.markdown("**Delivery arena**")
-            st.info(
-                "Choose the shelf IDs, then click Request shelves. Press Play to watch.",
-                icon=":material/info:",
-            )
+        _arena(arena, _preview_episode(int(st.session_state["shelf_episode_seed"])))
         return
 
     assignments = tuple(tuple(group) for group in st.session_state["shelf_assignments"])
@@ -151,9 +158,119 @@ def _reset_algorithm_settings():
     st.session_state["shelf_episode_seed"] = 0
     st.session_state["shelf_request_choice"] = "No"
     st.session_state["shelf_which_robot"] = "Robot 1"
-    st.session_state["shelf_selection_1"] = []
-    st.session_state["shelf_selection_2"] = []
+    st.session_state["shelf_choice_1"] = []
+    st.session_state["shelf_choice_2"] = []
+    st.session_state["shelf_choice_version"] = int(st.session_state.get("shelf_choice_version", 0)) + 1
     _clear_request()
+
+
+def _robot_choice():
+    """The robot that receives a shelf click. An empty control means robot 1."""
+    which = st.session_state.get("shelf_which_robot")
+    if which in ("Robot 1", "Robot 2", "Both"):
+        return which
+    return "Robot 1"
+
+
+def _choice_list(index):
+    return [str(code) for code in st.session_state.get(f"shelf_choice_{index}", ())]
+
+
+def _picks():
+    chosen = {}
+    for index in (1, 2):
+        for code in _choice_list(index):
+            chosen[code] = index - 1
+    return chosen
+
+
+def _remember_dropdown(index, widget_key):
+    """The shelf-ID list and the grid share one request list."""
+    st.session_state[f"shelf_choice_{index}"] = [
+        str(code) for code in st.session_state.get(widget_key, ())
+    ]
+    _clear_request()
+
+
+def _toggle_shelf():
+    """Add or remove the shelf that was clicked on the grid."""
+    state = st.session_state.get("shelf_grid", {})
+    token = state.get("shelf") if isinstance(state, dict) else None
+    if not token or token == st.session_state.get("shelf_click_token"):
+        return
+    st.session_state["shelf_click_token"] = token
+    code = str(token).split("|", 1)[0]
+    if not code:
+        return
+    which = _robot_choice()
+    index = 2 if which == "Robot 2" else 1
+    other = 1 if index == 2 else 2
+    chosen = _choice_list(index)
+    st.session_state[f"shelf_choice_{other}"] = [
+        item for item in _choice_list(other) if item != code
+    ]
+    if code in chosen:
+        st.session_state[f"shelf_choice_{index}"] = [item for item in chosen if item != code]
+        st.session_state["shelf_request_error"] = ""
+    elif len(chosen) >= MAX_SHELVES_PER_ROBOT:
+        st.session_state["shelf_request_error"] = (
+            f"Robot {index} can request up to {MAX_SHELVES_PER_ROBOT} shelves. "
+            "Remove a shelf to add another."
+        )
+        return
+    else:
+        st.session_state[f"shelf_choice_{index}"] = [*chosen, code]
+        st.session_state["shelf_request_error"] = ""
+    st.session_state["shelf_choice_version"] = int(st.session_state.get("shelf_choice_version", 0)) + 1
+    st.session_state["shelf_submitted"] = False
+    st.session_state["shelf_assignments"] = None
+    _reset_playback()
+
+
+def _play_request():
+    which = _robot_choice()
+    active = (which != "Robot 2", which != "Robot 1")
+    _submit_plan(active)
+    if st.session_state.get("shelf_submitted"):
+        st.session_state["shelf_playing"] = True
+
+
+def _preview_episode(seed):
+    """The opening layout, before Play records a request."""
+    opening = _opening_episode(int(seed))
+    source = opening["frames"][0]
+    frame = {
+        "agents": [dict(agent) for agent in source["agents"]],
+        "shelves": [{**shelf, "requested": False} for shelf in source["shelves"]],
+        "actions": None,
+        "rewards": None,
+    }
+    return {"layout": opening["layout"], "frames": [frame]}
+
+
+def _hidden_picks(frame, picks, opening=None):
+    codes = _shelf_codes(opening or frame)
+    notes = []
+    for index, shelf in enumerate(frame["shelves"]):
+        code = codes[index] if index < len(codes) else ""
+        owner = picks.get(code)
+        if owner is None or not _outside_sensor(frame["agents"][owner], shelf):
+            continue
+        notes.append(f"{code} is outside robot {owner + 1}'s sensor")
+    if not notes:
+        return ""
+    return ". ".join(notes) + "."
+
+
+def _pick_sentence(picks):
+    groups = [[], []]
+    for code, owner in picks.items():
+        groups[owner].append(code)
+    parts = []
+    for index, group in enumerate(groups):
+        if group:
+            parts.append(f"Robot {index + 1}: {', '.join(group)}")
+    return " ".join(parts) if parts else "No shelves chosen yet."
 
 
 def _request_form(catalog):
@@ -162,21 +279,28 @@ def _request_form(catalog):
         "Which robot should do the transport?",
         ["Robot 1", "Robot 2", "Both"],
         key="shelf_which_robot",
+        default="Robot 1",
         required=True,
         width="stretch",
         on_change=_clear_request,
     )
+    if which not in ("Robot 1", "Robot 2", "Both"):
+        which = "Robot 1"
     options = [row["code"] for row in catalog]
     active = (which != "Robot 2", which != "Robot 1")
+    version = int(st.session_state.get("shelf_choice_version", 0))
     for index, enabled in enumerate(active, start=1):
         if enabled:
+            widget_key = f"shelf_selection_{index}_{version}"
             st.multiselect(
                 f"Robot {index} shelf IDs",
                 options,
-                key=f"shelf_selection_{index}",
+                key=widget_key,
+                default=_choice_list(index),
                 placeholder="Search or select shelf IDs",
                 help=f"Select up to {MAX_SHELVES_PER_ROBOT} shelves for this robot.",
-                on_change=_clear_request,
+                on_change=_remember_dropdown,
+                args=(index, widget_key),
             )
 
     st.button(
@@ -184,8 +308,7 @@ def _request_form(catalog):
         type="primary",
         icon=":material/inventory_2:",
         width="stretch",
-        on_click=_submit_plan,
-        args=(active,),
+        on_click=_play_request,
         key="shelf_submit",
     )
     if st.session_state["shelf_request_error"]:
@@ -194,7 +317,7 @@ def _request_form(catalog):
 
 def _submit_plan(active):
     chosen = tuple(
-        tuple(st.session_state.get(f"shelf_selection_{index}", ())) if enabled else ()
+        tuple(_choice_list(index)) if enabled else ()
         for index, enabled in enumerate(active, start=1)
     )
     for index, group in enumerate(chosen, start=1):
@@ -246,7 +369,7 @@ def _outcome(episode, episode_seed, policy_note=None):
         requested_count = episode["requested_count"]
         delivered_count = episode["delivered_count"]
         delivered_by_robot = episode["delivered_by_robot"]
-        status = "Delivered" if episode["delivered"] else "Not delivered"
+        status = "Finished" if episode["delivered"] else "Not finished"
 
     st.markdown("**Final result for this attempt**")
     left, right = st.columns(2)
@@ -263,7 +386,13 @@ def _outcome(episode, episode_seed, policy_note=None):
         st.caption("The warehouse adds a new random request after each delivery.")
     else:
         st.caption(_assignment_sentence(episode))
-        st.caption(f"Simulation runtime {_seconds(episode['seconds'])}.")
+        st.caption(
+            "The picture keeps going until every shelf has been returned to storage. "
+            "The reward above is the warehouse delivery score only. "
+            "The extra bonuses that guide a robot to the shelf, the goal, and back to storage "
+            "are used in training, not added here. "
+            f"Simulation runtime {_seconds(episode['seconds'])}."
+        )
     st.caption(
         "The saved policy drives the robots. A robot that stalls follows an open path."
     )
@@ -343,7 +472,6 @@ def _players():
     return {"Slow": _playing_slow, "Normal": _playing_normal, "Fast": _playing_fast}
 
 
-@st.fragment
 def _paused(episode):
     _draw(episode)
 
@@ -354,14 +482,18 @@ def _arena(arena, episode):
     playing = st.session_state["shelf_playing"]
     step_now = int(st.session_state["shelf_step"])
     with arena:
+        choosing = (
+            st.session_state.get("shelf_request_choice") == "Yes"
+            and not st.session_state.get("shelf_submitted")
+        )
         with st.container(horizontal=True):
             st.button(
                 "Play",
                 type="primary",
                 icon=":material/play_arrow:",
-                disabled=playing,
-                on_click=_play,
-                args=(length,),
+                disabled=playing or (choosing and not _picks()),
+                on_click=_play_request if choosing else _play,
+                args=() if choosing else (length,),
                 key="shelf_play",
             )
             st.button(
@@ -427,7 +559,8 @@ def _draw(episode, steps=0, seconds=0.0):
     if requested:
         names = ", ".join(shelf["code"] for shelf in requested)
         caption = (
-            f"Requested shelves: {names}. Each robot walks to its shelf and delivers it. "
+            f"Requested shelves: {names}. Each robot collects its shelf, transports it to a workstation, "
+            f"and returns it to storage. The run finishes when every shelf is back. "
             f"Step {step} of {length}. Pickups so far: {pickups}. Deliveries so far: {deliveries}."
         )
         title = names
@@ -438,12 +571,40 @@ def _draw(episode, steps=0, seconds=0.0):
             f"Step {step} of {length}. Pickups so far: {pickups}. Deliveries so far: {deliveries}."
         )
         title = "Random requests"
+    clickable = st.session_state.get("shelf_request_choice") == "Yes"
+    picks = _picks() if clickable else None
+    if clickable and not requested:
+        which = _robot_choice()
+        target = "robot 2" if which == "Robot 2" else "robot 1"
+        if which == "Both":
+            caption = (
+                "Click a shelf in this grid to give it to robot 1. A second click removes it. "
+                "Add robot 2's shelves from the list, then press Play."
+            )
+        else:
+            caption = (
+                f"Click a shelf in this grid to give it to {target}. A second click removes it. "
+                "A bright line marks each chosen shelf. Press Play to run the request."
+            )
+        title = "Delivery arena"
     st.markdown("**Delivery arena**")
     st.caption(caption)
-    drawing = render(episode["layout"], frame, episode["frames"][:step], steps, seconds)
-    if requested:
+    drawing = render(
+        episode["layout"], frame, episode["frames"][:step], steps, seconds, picks=picks,
+    )
+    if requested or clickable:
         drawing = f'<div style="--wv-grid-width: 42rem">{drawing}</div>'
-    st.html(_image_html(drawing, title))
+    picture = _image_html(drawing, title)
+    if clickable:
+        shelf_click_grid(picture, key="shelf_grid", on_shelf_change=_toggle_shelf)
+        if picks:
+            st.caption(_pick_sentence(picks))
+        hidden = _hidden_picks(frame, picks, episode["frames"][0])
+        if hidden:
+            st.caption(hidden)
+    else:
+        st.html(picture)
+    st.caption(sensor_note(frame, episode["frames"][0]))
     st.html(_robot_status(frame))
     with st.expander("Robot actions and positions"):
         st.caption(_frame_caption(frame))

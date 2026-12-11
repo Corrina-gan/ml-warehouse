@@ -1,28 +1,36 @@
 import streamlit as st
 
 from app_pages.shelf_request import show_shelf_request
-from app_pages.warehouse_view import show_warehouse
+from app_pages.warehouse_view import show_all_four, show_warehouse
 
 description, mode = st.columns([3, 2], vertical_alignment="center")
 with mode:
     request_mode = st.segmented_control(
         "Request mode",
-        ["Random", "Shelf ID"],
+        ["Random", "Shelf ID", "All four"],
         default="Random",
         key="warehouse_request_mode",
         format_func={
-            "Random": "Random (Before vs. After)",
+            "Random": "Before vs. after",
             "Shelf ID": "Shelf request",
+            "All four": "All four policies",
         }.__getitem__,
-        help="Choose a training comparison or request shelves by ID.",
+        help="Compare one policy, request shelves, or watch all four policies on the same episode.",
         width="stretch",
     )
 with description:
     if request_mode == "Shelf ID":
         st.markdown("**Request shelves by ID**")
         st.caption(
-            "The robots play that algorithm's best tuned policy. "
-            "Choose No to let the warehouse pick the shelves, or Yes to choose the robot and the shelf IDs. Then press Play."
+            "Choose a robot, then click a shelf on the grid or pick its ID from the list. "
+            "Press Play to watch that algorithm's saved policy."
+        )
+    elif request_mode == "All four":
+        st.markdown("**Same episode, four policies**")
+        st.caption(
+            "Q-learning, SARSA, REINFORCE, and PPO start from the same layout. "
+            "Press Play to watch which robots collect the requested shelves, "
+            "take them to a workstation, and return them to storage."
         )
     else:
         st.markdown("**Compare before and after training**")
@@ -34,5 +42,7 @@ with description:
 
 if request_mode == "Shelf ID":
     show_shelf_request()
+elif request_mode == "All four":
+    show_all_four()
 else:
     show_warehouse()

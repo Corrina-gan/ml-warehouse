@@ -1,13 +1,14 @@
 """Play the shelves a user assigned to each robot.
 
 reset() still draws the usual random request queue. This module replaces
-that queue with the requested shelves, then stops when those shelves
-reach a goal. The environment's own step replaces a delivered shelf with
-a new random request; that replacement is cleared so the playback stays
-on the shelves the user asked for. A robot with an empty assignment
-waits in place. Each assigned robot walks to its shelf, delivers it, and
-sets it down before taking the next one. The warehouse source and the
-random-request path are unchanged.
+that queue with the requested shelves, then stops when those shelves have
+been carried to a goal and put back on a storage cell. The environment's
+own step replaces a delivered shelf with a new random request; that
+replacement is cleared so the playback stays on the shelves the user asked
+for. A robot with an empty assignment waits in place. Each assigned robot
+walks to its shelf, delivers it, and puts it back in storage before the
+request is finished. The warehouse source and the random-request path are
+unchanged.
 """
 
 import time
@@ -27,8 +28,10 @@ def play_shelf_plan(choose, plan, seed):
 
     plan has one tuple of shelf codes per robot. An empty tuple means that
     robot stays in place for the whole episode. A robot with several codes
-    carries them one after another. The episode ends when every requested
-    shelf has reached a goal, or at 500 steps.
+    carries them one after another.     The episode ends when every requested shelf has been carried to a goal
+    and put back down on a storage cell, or at 500 steps. Reaching the goal
+    is the delivery. The pickup is finished only after the shelf is back
+    in storage.
     """
     plan = tuple(tuple(str(code) for code in group) for group in plan)
     if len(plan) != N_AGENTS:
@@ -65,6 +68,7 @@ def play_shelf_plan(choose, plan, seed):
         requested = [shelf for group in groups for shelf in group]
         codes_by_id = {int(shelf.id): shelf_code(shelf.id) for shelf in requested}
         delivered = set()
+        returned = set()
         _restore_queue(warehouse, requested, delivered)
         observations = tuple(warehouse._make_obs(agent) for agent in warehouse.agents)
         layout = {
@@ -93,7 +97,9 @@ def play_shelf_plan(choose, plan, seed):
             for shelf in queued:
                 if shelf not in warehouse.request_queue:
                     delivered.add(int(shelf.id))
-                    codes_by_id.pop(int(shelf.id), None)
+            returned = _back_in_storage(warehouse, delivered)
+            for shelf_id in returned:
+                codes_by_id.pop(shelf_id, None)
             _restore_queue(warehouse, requested, delivered)
             if len(warehouse.request_queue) != len(queued):
                 observations = tuple(warehouse._make_obs(agent) for agent in warehouse.agents)
@@ -101,12 +107,12 @@ def play_shelf_plan(choose, plan, seed):
             team_reward += team
             steps = step_index
             frames.append(_snapshot(warehouse, actions, codes_by_id, rewards))
-            if len(delivered) == len(requested) or terminated or truncated:
+            if len(returned) == len(requested) or terminated or truncated:
                 break
         return {
             "layout": layout,
             "frames": frames,
-            "delivered": len(delivered) == len(requested),
+            "delivered": len(returned) == len(requested),
             "delivered_count": len(delivered),
             "delivered_by_robot": tuple(
                 sum(int(shelf.id) in delivered for shelf in group) for group in groups
@@ -140,6 +146,30 @@ def _origin(shelf, robot):
         "row": int(shelf.y),
         "robot": int(robot),
     }
+
+
+def _back_in_storage(warehouse, delivered):
+    """Shelves that reached a goal and now stand on a storage cell.
+
+    A goal is a highway, so a shelf still on the goal, or still in a robot's
+    hands, is not finished. Storage is any cell that is not a highway.
+    """
+    if not delivered:
+        return set()
+    carried = {
+        int(agent.carrying_shelf.id)
+        for agent in warehouse.agents
+        if agent.carrying_shelf is not None
+    }
+    stored = set()
+    for shelf in warehouse.shelfs:
+        shelf_id = int(shelf.id)
+        if shelf_id not in delivered or shelf_id in carried:
+            continue
+        if warehouse._is_highway(int(shelf.x), int(shelf.y)):
+            continue
+        stored.add(shelf_id)
+    return stored
 
 
 def _restore_queue(warehouse, requested, delivered):
