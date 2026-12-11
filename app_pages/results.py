@@ -303,29 +303,23 @@ def _show_saved_comparison(frame):
 
 
 def _default_comparison_section():
-    scores, random, ensemble = load_official_comparisons()
-    with st.expander("Default configurations, Random, and Ensemble"):
-        st.caption(
-            "Held-out scores for the default configurations. Random uses its saved baseline evaluation. "
-            "The ensemble votes using the default policies."
-        )
-        trained = {**scores, "Ensemble": ensemble}
+    # A running Streamlit session may still have the older loader with an ensemble result.
+    scores, random, *_ = load_official_comparisons()
+    with st.expander("Default configurations and random baseline"):
+        st.caption("Held-out scores for the default configurations and the random policy.")
         matched = (
-            set.intersection(*(set(frame["seed"].dropna()) for frame in trained.values()))
-            if all("seed" in frame for frame in trained.values())
+            set.intersection(*(set(frame["seed"].dropna()) for frame in scores.values()))
+            if scores and all("seed" in frame for frame in scores.values())
             else set()
         )
         if matched:
-            scores = {name: frame.loc[frame["seed"].isin(matched)] for name, frame in trained.items()}
+            scores = {name: frame.loc[frame["seed"].isin(matched)] for name, frame in scores.items()}
             st.caption("Matched training seeds " + ", ".join(map(str, sorted(matched))) + ".")
-        else:
-            st.info("The ensemble needs saved scores for the same training seeds as the individual algorithms.")
         frame = _comparison_table({**scores, "Random": random})
         _show_saved_comparison(frame)
-        chart = alt.Chart(frame.dropna(subset=["Mean team reward"])).mark_bar().encode(
+        chart = alt.Chart(frame.dropna(subset=["Mean team reward"])).mark_bar(color="#21867A").encode(
             y=alt.Y("Algorithm:N", sort="-x", title=None),
             x=alt.X("Mean team reward:Q"),
-            color=alt.condition(alt.datum.Algorithm == "Ensemble", alt.value("#D97706"), alt.value("#21867A")),
             tooltip=["Algorithm:N", alt.Tooltip("Mean team reward:Q", format=".3f")],
         ).properties(height=250)
         st.altair_chart(chart, width="stretch")
@@ -965,5 +959,5 @@ with st.expander("How the algorithms were compared"):
         )
     st.caption(
         "The warehouse simulation plays the selected validation checkpoint for each algorithm. "
-        "Default runs and the ensemble have their own comparison sections."
+        "The default runs appear in the baseline comparison."
     )

@@ -34,6 +34,102 @@ ALGORITHMS = (
 )
 TIME_KEYS = ("elapsed_seconds", "train_seconds", "duration_seconds")
 MOVING_AVERAGE = 10
+COMPARISON_METRICS = {
+    "team_return_mean": "Mean team reward",
+    "team_return_std": "Average episode reward SD",
+    "success_rate": "Success rate",
+    "blocked_forward_rate": "Blocked-forward rate",
+    "deliveries_mean": "Mean deliveries",
+}
+
+
+def _saved_csv(path):
+    try:
+        return pd.read_csv(path)
+    except (OSError, pd.errors.EmptyDataError, pd.errors.ParserError):
+        return pd.DataFrame()
+
+
+def load_official_comparisons():
+    comparisons = {
+        item["name"]: _saved_csv(RESULTS / "official" / item["key"] / "comparison.csv")
+        for item in ALGORITHMS
+    }
+    baseline = RESULTS / "baseline" / "random_policy_summary.csv"
+    random = pd.DataFrame([_read_summary(baseline)]) if baseline.is_file() else pd.DataFrame()
+    return comparisons, random
+
+
+def load_held_out_comparison(runs):
+    """Load final scores for the selected trials on the shared test protocol."""
+    trials = {run["name"]: run["trial"] for run in runs}
+    rows = []
+    for item in ALGORITHMS:
+        name = item["name"]
+        path = RESULTS / "tuning" / item["key"] / "final.json"
+        try:
+            score = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (
+            name not in trials
+            or score.get("trial") != trials[name]
+            or score.get("steps") != TOTAL_ENV_STEPS
+            or score.get("training_seeds") != list(SEEDS)
+            or score.get("evaluation_seeds") != list(EVAL_SEEDS)
+        ):
+            continue
+        mean_return = score.get("team_return_mean")
+        if isinstance(mean_return, (int, float)) and np.isfinite(mean_return):
+            rows.append({
+                "Algorithm": name,
+                "Trial": trials[name],
+                "Mean team return": mean_return,
+            })
+    return sorted(rows, key=lambda row: -row["Mean team return"])
+
+
+def load_default_test_returns():
+    """Average default-policy returns on the shared held-out episodes."""
+    returns = {}
+    for item in ALGORITHMS:
+        root = RESULTS / "official" / item["key"]
+        seed_means = []
+        for seed in SEEDS:
+            episodes = _saved_csv(root / f"seed_{seed}" / "final_episodes.csv")
+            if not {"seed", "team_return"}.issubset(episodes.columns):
+                break
+            if episodes["seed"].tolist() != list(EVAL_SEEDS):
+                break
+            rewards = pd.to_numeric(episodes["team_return"], errors="coerce")
+            if not np.isfinite(rewards).all():
+                break
+            seed_means.append(rewards.mean())
+        if len(seed_means) == len(SEEDS):
+            returns[item["name"]] = float(np.mean(seed_means))
+    return returns
+
+
+def load_official_learning_curves():
+    logs = []
+    for item in ALGORITHMS:
+        for seed in SEEDS:
+            path = RESULTS / "official" / item["key"] / f"seed_{seed}" / "eval_log.csv"
+            log = _saved_csv(path)
+            if {"env_steps", "team_return_mean"}.issubset(log.columns):
+                scores = log[["env_steps", "team_return_mean"]].apply(pd.to_numeric, errors="coerce")
+                scores = scores.dropna().loc[lambda rows: rows["env_steps"].between(0, TOTAL_ENV_STEPS)]
+                logs.append(scores.drop_duplicates("env_steps", keep="last").assign(Algorithm=item["name"]))
+    if not logs:
+        return pd.DataFrame()
+    return (
+        pd.concat(logs, ignore_index=True)
+        .groupby(["Algorithm", "env_steps"], as_index=False)
+        .agg(**{
+            "Mean team reward": ("team_return_mean", "mean"),
+            "Training seeds": ("team_return_mean", "count"),
+        })
+    )
 
 
 def build_report():
@@ -48,6 +144,16 @@ def build_report():
         "random": _load_random(),
         "long_ppo": _load_long_ppo(),
     }
+
+
+def measure_untrained_deliveries(algorithm, training_seed, seeds):
+    """Measure delivery performance without loading any trained weights."""
+    from app_pages.warehouse_view import _untrained_agent
+    from shared.evaluation import evaluate, seed_action_rng
+
+    seed_action_rng(training_seed)
+    agent = _untrained_agent(algorithm, training_seed)
+    return evaluate(agent.choose_actions, seeds=seeds)["deliveries_mean"]
 
 
 def measure_action_counts(algorithm, weights_path, weights_mtime, seeds):
@@ -141,7 +247,7 @@ def _seed_rank(item):
         -int(item["seed"]),
     )
 
-# Each row scores one trained model over five validation episodes with seeds 2000000 through 2000004
+
 def _best_checkpoint(key):
     """Selected trial and its best training seed, or None when the search is absent."""
     best_path = RESULTS / "tuning" / key / "best.json"
@@ -231,6 +337,8 @@ def _load_algorithm(name, key):
         "mean_return": float(returns.mean()),
         "mean_deliveries": float(deliveries.mean()),
         "success_rate": float(successes.mean()),
+        "mean_episode_length": summary.get("length_mean"),
+        "blocked_forward_rate": summary.get("blocked_forward_rate"),
         "return_std": float(returns.std(ddof=1)) if len(returns) > 1 else 0.0,
         "seed_return_std": float(seed_returns.std(ddof=1)) if len(seed_returns) > 1 else 0.0,
         "episode_count": int(len(played)),
@@ -345,11 +453,15 @@ def _load_random():
     returns = played["team_return"].astype(float)
     deliveries = played["deliveries"].astype(float)
     successes = deliveries > 0
+    summary_path = episode_path.with_name("random_policy_summary.csv")
+    summary = _read_summary(summary_path) if summary_path.is_file() else {}
     return {
         "name": "Random",
         "mean_return": float(returns.mean()),
         "mean_deliveries": float(deliveries.mean()),
         "success_rate": float(successes.mean()),
+        "mean_episode_length": summary.get("length_mean"),
+        "blocked_forward_rate": summary.get("blocked_forward_rate"),
         "return_std": float(returns.std(ddof=1)) if len(returns) > 1 else 0.0,
         "seed_return_std": None,
         "episode_count": int(len(played)),
