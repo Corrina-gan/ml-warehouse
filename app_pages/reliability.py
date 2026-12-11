@@ -12,9 +12,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from analysis.behaviour import BASELINE_OUTPUT, PROJECT_ROOT, load_report as load_behaviour
-
-TUNED_OUTPUT = PROJECT_ROOT / "results" / "reliability_checks" / "behaviour"
+from analysis.behaviour import BASELINE_OUTPUT, load_report as load_behaviour
 
 
 @st.cache_data(show_spinner="Reading the reliability report", ttl=15)
@@ -22,7 +20,7 @@ def _behaviour(source):
     if source == "Baseline":
         report = load_behaviour(BASELINE_OUTPUT)
     else:
-        report = load_behaviour() or load_behaviour(TUNED_OUTPUT)
+        report = load_behaviour()
     if not _matches(report, source):
         return None
     return report
@@ -46,7 +44,8 @@ def _matches(report, source):
     if recorded not in {None, root}:
         return False
     for row in report["algorithms"]:
-        if folder not in Path(row.get("checkpoint", "")).parts:
+        checkpoint = str(row.get("checkpoint", "")).replace("\\", "/")
+        if folder not in Path(checkpoint).parts:
             return False
     return True
 

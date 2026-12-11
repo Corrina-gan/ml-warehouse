@@ -1,5 +1,6 @@
 {
-  "source": "tuned checkpoint",
+  "source": "baseline checkpoint",
+  "checkpoint_root": "results/official",
   "seeds": [
     10000000,
     10000001,
@@ -16,48 +17,42 @@
   "algorithms": [
     {
       "algorithm": "Q-learning",
-      "checkpoint": "C:\\ml-warehouse\\results\\tuning\\qlearning\\trial_04\\seed_2\\qlearning.npz",
-      "trial": 4,
-      "run_seed": 2,
-      "tuned": {
-        "alpha": 0.1,
-        "gamma": 0.99,
-        "epsilon_start": 1.0,
-        "epsilon_min": 0.0,
-        "epsilon_schedule": "glie"
-      },
+      "checkpoint": "results/official/qlearning/seed_0/qlearning.npz",
+      "trial": null,
+      "run_seed": 0,
+      "tuned": {},
       "robots": [
         {
           "robot": "Robot 1",
-          "deliveries": 32,
-          "average_deliveries": 3.2
+          "deliveries": 25,
+          "average_deliveries": 2.5
         },
         {
           "robot": "Robot 2",
-          "deliveries": 36,
-          "average_deliveries": 3.6
+          "deliveries": 32,
+          "average_deliveries": 3.2
         }
       ],
       "regions": [
         {
           "region": "lower left",
           "requested": 22,
-          "delivered": 15
+          "delivered": 12
         },
         {
           "region": "lower right",
-          "requested": 16,
-          "delivered": 13
+          "requested": 11,
+          "delivered": 9
         },
         {
           "region": "upper left",
-          "requested": 24,
-          "delivered": 21
+          "requested": 21,
+          "delivered": 16
         },
         {
           "region": "upper right",
-          "requested": 26,
-          "delivered": 19
+          "requested": 23,
+          "delivered": 20
         }
       ],
       "shelves": [
@@ -65,25 +60,19 @@
           "shelf": "(1, 1)",
           "region": "upper left",
           "requested": 1,
-          "delivered": 1
+          "delivered": 0
         },
         {
           "shelf": "(1, 2)",
           "region": "upper left",
-          "requested": 5,
-          "delivered": 4
-        },
-        {
-          "shelf": "(1, 3)",
-          "region": "upper left",
-          "requested": 1,
-          "delivered": 0
+          "requested": 3,
+          "delivered": 2
         },
         {
           "shelf": "(1, 4)",
           "region": "upper left",
           "requested": 3,
-          "delivered": 3
+          "delivered": 2
         },
         {
           "shelf": "(1, 5)",
@@ -94,26 +83,26 @@
         {
           "shelf": "(1, 6)",
           "region": "lower left",
-          "requested": 4,
-          "delivered": 3
+          "requested": 2,
+          "delivered": 1
         },
         {
           "shelf": "(1, 7)",
           "region": "lower left",
-          "requested": 3,
-          "delivered": 2
+          "requested": 4,
+          "delivered": 1
         },
         {
           "shelf": "(1, 8)",
           "region": "lower left",
-          "requested": 2,
-          "delivered": 0
+          "requested": 3,
+          "delivered": 1
         },
         {
           "shelf": "(2, 1)",
           "region": "upper left",
-          "requested": 1,
-          "delivered": 1
+          "requested": 2,
+          "delivered": 2
         },
         {
           "shelf": "(2, 2)",
@@ -124,8 +113,8 @@
         {
           "shelf": "(2, 3)",
           "region": "upper left",
-          "requested": 6,
-          "delivered": 6
+          "requested": 5,
+          "delivered": 4
         },
         {
           "shelf": "(2, 4)",
@@ -142,26 +131,26 @@
         {
           "shelf": "(2, 6)",
           "region": "lower left",
-          "requested": 6,
-          "delivered": 5
+          "requested": 7,
+          "delivered": 6
         },
         {
           "shelf": "(2, 7)",
           "region": "lower left",
-          "requested": 5,
-          "delivered": 3
+          "requested": 4,
+          "delivered": 2
         },
         {
           "shelf": "(2, 8)",
           "region": "lower left",
           "requested": 2,
-          "delivered": 2
+          "delivered": 1
         },
         {
           "shelf": "(7, 1)",
           "region": "upper right",
-          "requested": 3,
-          "delivered": 3
+          "requested": 2,
+          "delivered": 2
         },
         {
           "shelf": "(7, 2)",
@@ -172,61 +161,61 @@
         {
           "shelf": "(7, 3)",
           "region": "upper right",
-          "requested": 3,
-          "delivered": 1
+          "requested": 4,
+          "delivered": 4
         },
         {
           "shelf": "(7, 4)",
           "region": "upper right",
-          "requested": 2,
-          "delivered": 2
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(7, 5)",
           "region": "upper right",
-          "requested": 4,
+          "requested": 3,
           "delivered": 3
         },
         {
           "shelf": "(7, 6)",
           "region": "lower right",
-          "requested": 2,
+          "requested": 3,
           "delivered": 1
         },
         {
           "shelf": "(7, 7)",
           "region": "lower right",
-          "requested": 3,
-          "delivered": 2
+          "requested": 1,
+          "delivered": 1
         },
         {
           "shelf": "(7, 8)",
           "region": "lower right",
-          "requested": 4,
-          "delivered": 4
+          "requested": 2,
+          "delivered": 2
         },
         {
           "shelf": "(8, 1)",
           "region": "upper right",
-          "requested": 3,
+          "requested": 2,
           "delivered": 2
         },
         {
           "shelf": "(8, 2)",
           "region": "upper right",
           "requested": 4,
-          "delivered": 2
+          "delivered": 3
         },
         {
           "shelf": "(8, 3)",
           "region": "upper right",
-          "requested": 1,
+          "requested": 2,
           "delivered": 1
         },
         {
           "shelf": "(8, 4)",
           "region": "upper right",
-          "requested": 2,
+          "requested": 1,
           "delivered": 1
         },
         {
@@ -236,15 +225,9 @@
           "delivered": 1
         },
         {
-          "shelf": "(8, 6)",
-          "region": "lower right",
-          "requested": 1,
-          "delivered": 1
-        },
-        {
           "shelf": "(8, 7)",
           "region": "lower right",
-          "requested": 4,
+          "requested": 3,
           "delivered": 3
         },
         {
@@ -254,203 +237,197 @@
           "delivered": 2
         }
       ],
-      "toggle_attempts": 127,
+      "toggle_attempts": 107,
       "failed_pickups": 0,
       "wasted_toggles": 0,
       "adaptation": {
         "deliveries_before_change_mean": 0.9,
-        "deliveries_after_change_mean": 5.9,
+        "deliveries_after_change_mean": 4.8,
         "episodes_with_a_change": 9,
-        "changes": 68,
-        "followed_by_delivery": 59,
+        "changes": 57,
+        "followed_by_delivery": 48,
         "unresolved_changes": 9,
-        "mean_steps_to_next_delivery": 20.71186440677966
+        "mean_steps_to_next_delivery": 20.354166666666668
       },
       "remarks": [
-        "Over 10 evaluation episodes, average deliveries were Robot 1 3.20, Robot 2 3.60.",
+        "Over 10 evaluation episodes, average deliveries were Robot 1 2.50, Robot 2 3.20.",
         "Robot 2 delivered more than Robot 1 on these episodes.",
-        "Toggle was used 127 times. 0 of those did not change what the robot was carrying, and 0 of those were failed pickups by an empty robot. A failed pickup is counted in both.",
-        "The queue changed 68 times. Mean deliveries before the first change were 0.90, and 5.90 after it. Mean steps from a change to the next delivery: 20.7 steps. 9 changes had no later delivery."
+        "Toggle was used 107 times. 0 of those did not change what the robot was carrying, and 0 of those were failed pickups by an empty robot. A failed pickup is counted in both.",
+        "The queue changed 57 times. Mean deliveries before the first change were 0.90, and 4.80 after it. Mean steps from a change to the next delivery: 20.4 steps. 9 changes had no later delivery."
       ]
     },
     {
       "algorithm": "SARSA",
-      "checkpoint": "C:\\ml-warehouse\\results\\tuning\\sarsa\\trial_04\\seed_1\\sarsa.npz",
-      "trial": 4,
-      "run_seed": 1,
-      "tuned": {
-        "alpha": 0.1,
-        "gamma": 0.99,
-        "epsilon_start": 1.0,
-        "epsilon_min": 0.0,
-        "epsilon_schedule": "glie"
-      },
+      "checkpoint": "results/official/sarsa/seed_0/sarsa.npz",
+      "trial": null,
+      "run_seed": 0,
+      "tuned": {},
       "robots": [
         {
           "robot": "Robot 1",
-          "deliveries": 86,
-          "average_deliveries": 8.6
+          "deliveries": 64,
+          "average_deliveries": 6.4
         },
         {
           "robot": "Robot 2",
-          "deliveries": 83,
-          "average_deliveries": 8.3
+          "deliveries": 66,
+          "average_deliveries": 6.6
         }
       ],
       "regions": [
         {
           "region": "lower left",
-          "requested": 47,
-          "delivered": 41
+          "requested": 39,
+          "delivered": 32
         },
         {
           "region": "lower right",
-          "requested": 29,
-          "delivered": 25
+          "requested": 21,
+          "delivered": 19
         },
         {
           "region": "upper left",
-          "requested": 56,
-          "delivered": 50
+          "requested": 43,
+          "delivered": 34
         },
         {
           "region": "upper right",
-          "requested": 57,
-          "delivered": 53
+          "requested": 47,
+          "delivered": 45
         }
       ],
       "shelves": [
         {
           "shelf": "(1, 1)",
           "region": "upper left",
-          "requested": 7,
-          "delivered": 6
+          "requested": 5,
+          "delivered": 3
         },
         {
           "shelf": "(1, 2)",
           "region": "upper left",
           "requested": 7,
-          "delivered": 6
+          "delivered": 7
         },
         {
           "shelf": "(1, 3)",
           "region": "upper left",
           "requested": 4,
-          "delivered": 3
+          "delivered": 4
         },
         {
           "shelf": "(1, 4)",
-          "region": "upper left",
-          "requested": 6,
-          "delivered": 5
-        },
-        {
-          "shelf": "(1, 5)",
-          "region": "upper left",
-          "requested": 7,
-          "delivered": 6
-        },
-        {
-          "shelf": "(1, 6)",
-          "region": "lower left",
-          "requested": 10,
-          "delivered": 7
-        },
-        {
-          "shelf": "(1, 7)",
-          "region": "lower left",
-          "requested": 8,
-          "delivered": 8
-        },
-        {
-          "shelf": "(1, 8)",
-          "region": "lower left",
-          "requested": 3,
-          "delivered": 2
-        },
-        {
-          "shelf": "(2, 1)",
           "region": "upper left",
           "requested": 2,
           "delivered": 2
         },
         {
+          "shelf": "(1, 5)",
+          "region": "upper left",
+          "requested": 6,
+          "delivered": 5
+        },
+        {
+          "shelf": "(1, 6)",
+          "region": "lower left",
+          "requested": 6,
+          "delivered": 5
+        },
+        {
+          "shelf": "(1, 7)",
+          "region": "lower left",
+          "requested": 5,
+          "delivered": 3
+        },
+        {
+          "shelf": "(1, 8)",
+          "region": "lower left",
+          "requested": 4,
+          "delivered": 4
+        },
+        {
+          "shelf": "(2, 1)",
+          "region": "upper left",
+          "requested": 3,
+          "delivered": 2
+        },
+        {
           "shelf": "(2, 2)",
           "region": "upper left",
-          "requested": 5,
-          "delivered": 5
+          "requested": 3,
+          "delivered": 1
         },
         {
           "shelf": "(2, 3)",
           "region": "upper left",
           "requested": 8,
-          "delivered": 8
+          "delivered": 6
         },
         {
           "shelf": "(2, 4)",
           "region": "upper left",
-          "requested": 6,
-          "delivered": 6
+          "requested": 2,
+          "delivered": 2
         },
         {
           "shelf": "(2, 5)",
           "region": "upper left",
-          "requested": 4,
-          "delivered": 3
+          "requested": 3,
+          "delivered": 2
         },
         {
           "shelf": "(2, 6)",
           "region": "lower left",
-          "requested": 9,
-          "delivered": 8
+          "requested": 10,
+          "delivered": 10
         },
         {
           "shelf": "(2, 7)",
           "region": "lower left",
-          "requested": 11,
-          "delivered": 11
+          "requested": 9,
+          "delivered": 7
         },
         {
           "shelf": "(2, 8)",
           "region": "lower left",
-          "requested": 6,
-          "delivered": 5
+          "requested": 5,
+          "delivered": 3
         },
         {
           "shelf": "(7, 1)",
           "region": "upper right",
-          "requested": 5,
-          "delivered": 5
+          "requested": 4,
+          "delivered": 4
         },
         {
           "shelf": "(7, 2)",
           "region": "upper right",
-          "requested": 5,
-          "delivered": 5
+          "requested": 4,
+          "delivered": 4
         },
         {
           "shelf": "(7, 3)",
           "region": "upper right",
-          "requested": 6,
-          "delivered": 6
+          "requested": 4,
+          "delivered": 4
         },
         {
           "shelf": "(7, 4)",
           "region": "upper right",
           "requested": 5,
-          "delivered": 3
+          "delivered": 5
         },
         {
           "shelf": "(7, 5)",
           "region": "upper right",
-          "requested": 10,
-          "delivered": 10
+          "requested": 8,
+          "delivered": 8
         },
         {
           "shelf": "(7, 6)",
           "region": "lower right",
-          "requested": 3,
-          "delivered": 3
+          "requested": 5,
+          "delivered": 4
         },
         {
           "shelf": "(7, 7)",
@@ -461,14 +438,14 @@
         {
           "shelf": "(7, 8)",
           "region": "lower right",
-          "requested": 9,
-          "delivered": 8
+          "requested": 4,
+          "delivered": 4
         },
         {
           "shelf": "(8, 1)",
           "region": "upper right",
-          "requested": 6,
-          "delivered": 5
+          "requested": 5,
+          "delivered": 3
         },
         {
           "shelf": "(8, 2)",
@@ -479,76 +456,65 @@
         {
           "shelf": "(8, 3)",
           "region": "upper right",
-          "requested": 2,
-          "delivered": 2
+          "requested": 3,
+          "delivered": 3
         },
         {
           "shelf": "(8, 4)",
           "region": "upper right",
-          "requested": 5,
-          "delivered": 4
+          "requested": 2,
+          "delivered": 2
         },
         {
           "shelf": "(8, 5)",
           "region": "upper right",
-          "requested": 7,
-          "delivered": 7
+          "requested": 6,
+          "delivered": 6
         },
         {
           "shelf": "(8, 6)",
           "region": "lower right",
-          "requested": 2,
+          "requested": 1,
           "delivered": 1
         },
         {
           "shelf": "(8, 7)",
           "region": "lower right",
-          "requested": 6,
-          "delivered": 5
+          "requested": 4,
+          "delivered": 4
         },
         {
           "shelf": "(8, 8)",
           "region": "lower right",
-          "requested": 6,
-          "delivered": 5
+          "requested": 4,
+          "delivered": 3
         }
       ],
-      "toggle_attempts": 326,
+      "toggle_attempts": 253,
       "failed_pickups": 0,
       "wasted_toggles": 0,
       "adaptation": {
         "deliveries_before_change_mean": 1.0,
-        "deliveries_after_change_mean": 15.9,
+        "deliveries_after_change_mean": 12.0,
         "episodes_with_a_change": 10,
-        "changes": 168,
-        "followed_by_delivery": 158,
+        "changes": 130,
+        "followed_by_delivery": 120,
         "unresolved_changes": 10,
-        "mean_steps_to_next_delivery": 19.803797468354432
+        "mean_steps_to_next_delivery": 19.883333333333333
       },
       "remarks": [
-        "Over 10 evaluation episodes, average deliveries were Robot 1 8.60, Robot 2 8.30.",
-        "Robot 1 delivered more than Robot 2 on these episodes.",
-        "Toggle was used 326 times. 0 of those did not change what the robot was carrying, and 0 of those were failed pickups by an empty robot. A failed pickup is counted in both.",
-        "The queue changed 168 times. Mean deliveries before the first change were 1.00, and 15.90 after it. Mean steps from a change to the next delivery: 19.8 steps. 10 changes had no later delivery."
+        "Over 10 evaluation episodes, average deliveries were Robot 1 6.40, Robot 2 6.60.",
+        "Robot 2 delivered more than Robot 1 on these episodes.",
+        "Toggle was used 253 times. 0 of those did not change what the robot was carrying, and 0 of those were failed pickups by an empty robot. A failed pickup is counted in both.",
+        "The queue changed 130 times. Mean deliveries before the first change were 1.00, and 12.00 after it. Mean steps from a change to the next delivery: 19.9 steps. 10 changes had no later delivery."
       ]
     },
     {
       "algorithm": "REINFORCE",
-      "checkpoint": "C:\\ml-warehouse\\results\\tuning\\reinforce\\trial_02\\seed_0\\reinforce.pt",
-      "trial": 2,
+      "checkpoint": "results/official/reinforce/seed_0/reinforce.pt",
+      "trial": null,
       "run_seed": 0,
-      "tuned": {
-        "learning_rate": 0.004,
-        "gamma": 0.99,
-        "entropy_coef_start": 0.03,
-        "entropy_coef_end": 0.001,
-        "hidden": [
-          128,
-          128
-        ],
-        "baseline_rate": 0.003,
-        "forward_bias": 2.0
-      },
+      "tuned": {},
       "robots": [
         {
           "robot": "Robot 1",
@@ -654,13 +620,13 @@
           "shelf": "(8, 1)",
           "region": "upper right",
           "requested": 2,
-          "delivered": 0
+          "delivered": 1
         },
         {
           "shelf": "(8, 2)",
           "region": "upper right",
           "requested": 2,
-          "delivered": 1
+          "delivered": 0
         },
         {
           "shelf": "(8, 3)",
@@ -702,265 +668,159 @@
     },
     {
       "algorithm": "PPO",
-      "checkpoint": "C:\\ml-warehouse\\results\\tuning\\ppo\\trial_04\\seed_2\\ppo.pt",
-      "trial": 4,
-      "run_seed": 2,
-      "tuned": {
-        "learning_rate": 0.0003,
-        "gamma": 0.99,
-        "rollout_steps": 500,
-        "minibatch_size": 125,
-        "epochs": 4,
-        "clip_eps": 0.2,
-        "entropy_coef_start": 0.02,
-        "entropy_coef_end": 0.001,
-        "forward_bias": 2.0
-      },
+      "checkpoint": "results/official/ppo/seed_0/ppo.pt",
+      "trial": null,
+      "run_seed": 0,
+      "tuned": {},
       "robots": [
         {
           "robot": "Robot 1",
-          "deliveries": 90,
-          "average_deliveries": 9.0
+          "deliveries": 0,
+          "average_deliveries": 0.0
         },
         {
           "robot": "Robot 2",
-          "deliveries": 91,
-          "average_deliveries": 9.1
+          "deliveries": 1,
+          "average_deliveries": 0.1
         }
       ],
       "regions": [
         {
           "region": "lower left",
-          "requested": 49,
-          "delivered": 43
+          "requested": 1,
+          "delivered": 0
         },
         {
           "region": "lower right",
-          "requested": 29,
-          "delivered": 28
+          "requested": 3,
+          "delivered": 0
         },
         {
           "region": "upper left",
-          "requested": 59,
-          "delivered": 55
+          "requested": 7,
+          "delivered": 0
         },
         {
           "region": "upper right",
-          "requested": 64,
-          "delivered": 55
+          "requested": 10,
+          "delivered": 1
         }
       ],
       "shelves": [
         {
-          "shelf": "(1, 1)",
-          "region": "upper left",
-          "requested": 5,
-          "delivered": 4
-        },
-        {
           "shelf": "(1, 2)",
           "region": "upper left",
-          "requested": 7,
-          "delivered": 7
-        },
-        {
-          "shelf": "(1, 3)",
-          "region": "upper left",
-          "requested": 4,
-          "delivered": 4
+          "requested": 2,
+          "delivered": 0
         },
         {
           "shelf": "(1, 4)",
           "region": "upper left",
-          "requested": 8,
-          "delivered": 8
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(1, 5)",
           "region": "upper left",
-          "requested": 7,
-          "delivered": 6
-        },
-        {
-          "shelf": "(1, 6)",
-          "region": "lower left",
-          "requested": 10,
-          "delivered": 9
-        },
-        {
-          "shelf": "(1, 7)",
-          "region": "lower left",
-          "requested": 7,
-          "delivered": 6
-        },
-        {
-          "shelf": "(1, 8)",
-          "region": "lower left",
-          "requested": 5,
-          "delivered": 4
-        },
-        {
-          "shelf": "(2, 1)",
-          "region": "upper left",
-          "requested": 4,
-          "delivered": 4
-        },
-        {
-          "shelf": "(2, 2)",
-          "region": "upper left",
-          "requested": 6,
-          "delivered": 6
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(2, 3)",
           "region": "upper left",
-          "requested": 8,
-          "delivered": 8
-        },
-        {
-          "shelf": "(2, 4)",
-          "region": "upper left",
-          "requested": 6,
-          "delivered": 6
+          "requested": 2,
+          "delivered": 0
         },
         {
           "shelf": "(2, 5)",
           "region": "upper left",
-          "requested": 4,
-          "delivered": 2
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(2, 6)",
           "region": "lower left",
-          "requested": 9,
-          "delivered": 9
-        },
-        {
-          "shelf": "(2, 7)",
-          "region": "lower left",
-          "requested": 10,
-          "delivered": 9
-        },
-        {
-          "shelf": "(2, 8)",
-          "region": "lower left",
-          "requested": 8,
-          "delivered": 6
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(7, 1)",
           "region": "upper right",
-          "requested": 8,
-          "delivered": 7
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(7, 2)",
           "region": "upper right",
-          "requested": 6,
-          "delivered": 5
-        },
-        {
-          "shelf": "(7, 3)",
-          "region": "upper right",
-          "requested": 6,
-          "delivered": 6
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(7, 4)",
           "region": "upper right",
-          "requested": 5,
-          "delivered": 3
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(7, 5)",
           "region": "upper right",
-          "requested": 12,
-          "delivered": 9
-        },
-        {
-          "shelf": "(7, 6)",
-          "region": "lower right",
-          "requested": 6,
-          "delivered": 6
-        },
-        {
-          "shelf": "(7, 7)",
-          "region": "lower right",
-          "requested": 4,
-          "delivered": 4
+          "requested": 2,
+          "delivered": 0
         },
         {
           "shelf": "(7, 8)",
           "region": "lower right",
-          "requested": 7,
-          "delivered": 6
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(8, 1)",
           "region": "upper right",
-          "requested": 5,
-          "delivered": 4
+          "requested": 2,
+          "delivered": 1
         },
         {
           "shelf": "(8, 2)",
           "region": "upper right",
-          "requested": 8,
-          "delivered": 8
+          "requested": 2,
+          "delivered": 0
         },
         {
           "shelf": "(8, 3)",
           "region": "upper right",
-          "requested": 4,
-          "delivered": 3
-        },
-        {
-          "shelf": "(8, 4)",
-          "region": "upper right",
-          "requested": 3,
-          "delivered": 3
-        },
-        {
-          "shelf": "(8, 5)",
-          "region": "upper right",
-          "requested": 7,
-          "delivered": 7
-        },
-        {
-          "shelf": "(8, 6)",
-          "region": "lower right",
           "requested": 1,
-          "delivered": 1
+          "delivered": 0
         },
         {
           "shelf": "(8, 7)",
           "region": "lower right",
-          "requested": 4,
-          "delivered": 4
+          "requested": 1,
+          "delivered": 0
         },
         {
           "shelf": "(8, 8)",
           "region": "lower right",
-          "requested": 7,
-          "delivered": 7
+          "requested": 1,
+          "delivered": 0
         }
       ],
-      "toggle_attempts": 361,
+      "toggle_attempts": 1,
       "failed_pickups": 0,
       "wasted_toggles": 0,
       "adaptation": {
-        "deliveries_before_change_mean": 1.0,
-        "deliveries_after_change_mean": 17.1,
-        "episodes_with_a_change": 10,
-        "changes": 181,
-        "followed_by_delivery": 171,
-        "unresolved_changes": 10,
-        "mean_steps_to_next_delivery": 24.327485380116958
+        "deliveries_before_change_mean": 0.1,
+        "deliveries_after_change_mean": 0.0,
+        "episodes_with_a_change": 1,
+        "changes": 1,
+        "followed_by_delivery": 0,
+        "unresolved_changes": 1,
+        "mean_steps_to_next_delivery": null
       },
       "remarks": [
-        "Over 10 evaluation episodes, average deliveries were Robot 1 9.00, Robot 2 9.10.",
+        "Over 10 evaluation episodes, average deliveries were Robot 1 0.00, Robot 2 0.10.",
         "Robot 2 delivered more than Robot 1 on these episodes.",
-        "Toggle was used 361 times. 0 of those did not change what the robot was carrying, and 0 of those were failed pickups by an empty robot. A failed pickup is counted in both.",
-        "The queue changed 181 times. Mean deliveries before the first change were 1.00, and 17.10 after it. Mean steps from a change to the next delivery: 24.3 steps. 10 changes had no later delivery."
+        "Toggle was used 1 times. 0 of those did not change what the robot was carrying, and 0 of those were failed pickups by an empty robot. A failed pickup is counted in both.",
+        "The queue changed 1 times. Mean deliveries before the first change were 0.10, and 0.00 after it. Mean steps from a change to the next delivery: not observed. 1 changes had no later delivery."
       ]
     }
   ]
