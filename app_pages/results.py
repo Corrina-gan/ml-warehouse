@@ -475,34 +475,36 @@ def _held_out_results(runs, random_floor):
             width="stretch",
             column_config={"Mean team return": st.column_config.NumberColumn(format="%.2f")},
         )
-    with st.expander("Default vs. tuned configurations", expanded=True):
-        _default_vs_tuned(frame)
+
+
+    _default_vs_tuned(frame)
 
 
 def _default_vs_tuned(held_out):
-    defaults = load_default_test_returns()
-    paired = held_out.loc[held_out["Algorithm"].isin(defaults)].copy()
-    if paired.empty:
-        st.info("No matching default and tuned held-out scores are available.")
-        return
-    st.caption(
-        "Mean team return per episode on the same held-out episodes and training seeds. "
-        "Change is the tuned score minus the default score."
-    )
-    paired = paired.rename(columns={"Trial": "Tuned trial", "Mean team return": "Tuned"})
-    paired["Default"] = paired["Algorithm"].map(defaults)
-    paired["Change"] = paired["Tuned"] - paired["Default"]
-    st.dataframe(
-        paired[["Algorithm", "Tuned trial", "Default", "Tuned", "Change"]],
-        hide_index=True,
-        width="stretch",
-        column_config={
-            "Tuned trial": st.column_config.NumberColumn(format="%d"),
-            "Default": st.column_config.NumberColumn(format="%.2f"),
-            "Tuned": st.column_config.NumberColumn(format="%.2f"),
-            "Change": st.column_config.NumberColumn(format="%+.2f"),
-        },
-    )
+    with st.expander("Default vs. tuned configurations", expanded=True):
+        st.caption(
+            "Mean deliveries per episode on the same ten held-out episodes for each of three training seeds. "
+            "Change is Tuned minus Default, calculated before rounding."
+        )
+        defaults = load_default_test_returns()
+        paired = held_out.loc[held_out["Algorithm"].isin(defaults)].copy()
+        if paired.empty:
+            st.info("No matching default and tuned held-out scores are available.")
+            return
+        paired = paired.rename(columns={"Trial": "Tuned trial", "Mean team return": "Tuned"})
+        paired["Default"] = paired["Algorithm"].map(defaults)
+        paired["Change"] = paired["Tuned"] - paired["Default"]
+        st.dataframe(
+            paired[["Algorithm", "Tuned trial", "Default", "Tuned", "Change"]],
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Tuned trial": st.column_config.NumberColumn(format="%d"),
+                "Default": st.column_config.NumberColumn(format="%.2f"),
+                "Tuned": st.column_config.NumberColumn(format="%.2f"),
+                "Change": st.column_config.NumberColumn(format="%+.2f"),
+            },
+        )
 
 
 def _results_table(report):

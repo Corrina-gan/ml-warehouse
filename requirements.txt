@@ -1,3 +1,11 @@
+altair==6.3.0
+gymnasium==1.4.0
+matplotlib==3.11.2
+numpy==2.5.5
+pandas==3.1.1
+pillow==12.3.0
+pyglet==1.5.31
 rware @ git+https://github.com/semitable/robotic-warehouse.git@96fbc64e3eae5fee915e0d390f864fa06ddccd47
+six==1.17.0
 streamlit==1.60.0
 torch==2.15.0
