@@ -1,19 +1,54 @@
-"""Compare delivery performance by robot and shelf location."""
+"""Compare delivery performance by robot and shelf location.
+
+The checkpoint selector switches between the default runs in
+results/official and the optimized runs in results/tuning. Both views
+use the same behaviour report, stored in separate folders.
+"""
 
 from html import escape
+from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
-from analysis.behaviour import PROJECT_ROOT, load_report as load_behaviour
+from analysis.behaviour import BASELINE_OUTPUT, PROJECT_ROOT, load_report as load_behaviour
+
+TUNED_OUTPUT = PROJECT_ROOT / "results" / "reliability_checks" / "behaviour"
 
 
 @st.cache_data(show_spinner="Reading the reliability report", ttl=15)
-def _behaviour():
-    return load_behaviour() or load_behaviour(
-        PROJECT_ROOT / "results" / "reliability_checks" / "behaviour"
-    )
+def _behaviour(source):
+    if source == "Baseline":
+        report = load_behaviour(BASELINE_OUTPUT)
+    else:
+        report = load_behaviour() or load_behaviour(TUNED_OUTPUT)
+    if not _matches(report, source):
+        return None
+    return report
+
+
+def _matches(report, source):
+    """True when every saved row was produced from the selected checkpoint set."""
+    if not report or not report.get("algorithms"):
+        return False
+    if source == "Baseline":
+        folder = "official"
+        label = "baseline checkpoint"
+        root = "results/official"
+    else:
+        folder = "tuning"
+        label = "tuned checkpoint"
+        root = "results/tuning"
+    if report.get("source") != label:
+        return False
+    recorded = report.get("checkpoint_root")
+    if recorded not in {None, root}:
+        return False
+    for row in report["algorithms"]:
+        if folder not in Path(row.get("checkpoint", "")).parts:
+            return False
+    return True
 
 
 def _show_robots(robots):
@@ -197,8 +232,12 @@ def _show_delivery_balance(report):
         key="reliability_delivery_algorithm",
     )
     row = next(item for item in report["algorithms"] if item["algorithm"] == choice)
+    if report.get("source") == "baseline checkpoint":
+        run_label = "Baseline checkpoint"
+    else:
+        run_label = f"Trial {row['trial']}"
     st.caption(
-        f"Evaluation shown · {report['episodes']} episodes · Trial {row['trial']} "
+        f"Evaluation shown · {report['episodes']} episodes · {run_label} "
         f"· Training seed {row['run_seed']}"
     )
 
@@ -233,12 +272,33 @@ def _show_delivery_balance(report):
                 st.write(note)
 
 
-report = _behaviour()
+if st.session_state.get("reliability_checkpoint_source") not in {"Baseline", "Tuned"}:
+    st.session_state["reliability_checkpoint_source"] = "Tuned"
+
+source = st.segmented_control(
+    "Checkpoint type",
+    ["Baseline", "Tuned"],
+    default="Tuned",
+    key="reliability_checkpoint_source",
+    required=True,
+    width="stretch",
+    help="Baseline loads the default checkpoints in results/official. Tuned loads the optimized checkpoints in results/tuning.",
+)
+if source == "Baseline":
+    st.caption("Baseline · default checkpoints from results/official.")
+else:
+    st.caption("Tuned · optimized checkpoints from results/tuning.")
+
+report = _behaviour(source)
 if report and report["algorithms"]:
     with st.container(key="dashboard_panel_delivery_balance", border=True):
         _show_delivery_balance(report)
     with st.container(key="dashboard_panel_delivery_diagnostics", border=True):
         _show_delivery_gap(report)
+elif source == "Baseline":
+    st.info("No baseline delivery report has been saved yet.")
+    st.caption("Run this command from the project folder to generate the baseline report in its own folder.")
+    st.code("python -m analysis.behaviour --source baseline", language="bash")
 else:
     st.info("No delivery balance report has been saved yet.")
     st.caption("Run this command from the project folder to generate the report.")

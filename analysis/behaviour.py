@@ -8,21 +8,25 @@ Steps from the change to the next delivery are the time taken to adapt.
 Deliveries after the change are the response to the new request.
 
 The episodes are the evaluation seeds, so this describes the same test the
-comparison already reports. Each algorithm plays its best tuned checkpoint.
-The shelf guard stays on, because that is the warehouse those policies
-were trained in.
+comparison already reports. ``source="tuned"`` plays each algorithm's best
+tuned checkpoint. ``source="baseline"`` plays the default checkpoint in
+results/official, training seed 0. Baseline results are written to their
+own folder. The shelf guard stays on, because that is the warehouse those
+policies were trained in.
 
 Run from the project root:
 
     python -m analysis.behaviour
+    python -m analysis.behaviour --source baseline
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
-from analysis.saved_policy import POLICIES, load_tuned_policy
+from analysis.saved_policy import POLICIES, load_baseline_policy, load_tuned_policy
 from environment.config import EVAL_SEEDS, TOGGLE_LOAD
 from environment.environment import make_warehouse
 from shared.evaluation import seed_action_rng
@@ -30,18 +34,52 @@ from shared.task_features import attach_task
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = PROJECT_ROOT / "results" / "reliability" / "behaviour"
+BASELINE_OUTPUT = PROJECT_ROOT / "results" / "reliability" / "behaviour_baseline"
+# Saved tuned reports. A baseline run must not replace either file.
+_TUNED_OUTPUTS = (
+    OUTPUT,
+    PROJECT_ROOT / "results" / "reliability_checks" / "behaviour",
+)
 
 
-def run_behaviour(output=OUTPUT, seeds=EVAL_SEEDS):
-    """Trace each best tuned checkpoint and write the bias and adaptation tables."""
+def run_behaviour(output=None, seeds=EVAL_SEEDS, source="tuned"):
+    """Trace one checkpoint per algorithm and write the bias and adaptation tables.
+
+    ``source="tuned"`` reads results/tuning. ``source="baseline"`` reads the
+    default checkpoints in results/official and writes a separate report.
+    """
+    if source == "tuned":
+        load_checkpoint = load_tuned_policy
+        label = "tuned checkpoint"
+        checkpoint_root = "results/tuning"
+        default_output = OUTPUT
+    elif source == "baseline":
+        load_checkpoint = load_baseline_policy
+        label = "baseline checkpoint"
+        checkpoint_root = "results/official"
+        default_output = BASELINE_OUTPUT
+    else:
+        raise ValueError("source must be tuned or baseline")
+    output = Path(default_output if output is None else output)
+    if source == "baseline" and _is_tuned_output(output):
+        raise ValueError("baseline results must be written to their own folder")
     seeds = tuple(int(seed) for seed in seeds)
     if not seeds:
         raise ValueError("behaviour needs at least one episode seed")
     algorithms = []
     for spec in POLICIES:
-        agent, chosen = load_tuned_policy(spec["key"])
+        agent, chosen = load_checkpoint(spec["key"])
+        if not _checkpoint_matches(chosen["path"], source):
+            raise RuntimeError(
+                f"{spec['name']} loaded {chosen['path']}, which is not a {label}"
+            )
+        place = (
+            f"trial {chosen['trial']} seed {chosen['seed']}"
+            if chosen.get("trial") is not None
+            else f"default seed {chosen['seed']}"
+        )
         print(
-            f"{spec['name']}: trial {chosen['trial']} seed {chosen['seed']}, "
+            f"{spec['name']}: {place}, "
             f"tracing {len(seeds)} evaluation episodes",
             flush=True,
         )
@@ -56,7 +94,8 @@ def run_behaviour(output=OUTPUT, seeds=EVAL_SEEDS):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     payload = {
-        "source": "tuned checkpoint",
+        "source": label,
+        "checkpoint_root": checkpoint_root,
         "seeds": list(seeds),
         "episodes": len(seeds),
         "algorithms": algorithms,
@@ -329,5 +368,29 @@ def _mean(values):
     return float(sum(values) / len(values))
 
 
+def _is_tuned_output(output):
+    resolved = Path(output).resolve()
+    return any(resolved == path.resolve() for path in _TUNED_OUTPUTS)
+
+
+def _checkpoint_matches(path, source):
+    folder = "official" if source == "baseline" else "tuning"
+    return folder in Path(path).parts
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Score saved checkpoints on robot and shelf delivery checks."
+    )
+    parser.add_argument(
+        "--source",
+        choices=("tuned", "baseline"),
+        default="tuned",
+        help="tuned reads results/tuning. baseline reads results/official and writes a separate report.",
+    )
+    args = parser.parse_args()
+    run_behaviour(source=args.source)
+
+
 if __name__ == "__main__":
-    run_behaviour()
+    main()
