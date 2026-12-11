@@ -35,11 +35,8 @@ from shared.task_features import attach_task
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = PROJECT_ROOT / "results" / "reliability" / "behaviour"
 BASELINE_OUTPUT = PROJECT_ROOT / "results" / "reliability" / "behaviour_baseline"
-# Saved tuned reports. A baseline run must not replace either file.
-_TUNED_OUTPUTS = (
-    OUTPUT,
-    PROJECT_ROOT / "results" / "reliability_checks" / "behaviour",
-)
+# A baseline run must not replace the tuned report.
+_TUNED_OUTPUTS = (OUTPUT,)
 
 
 def run_behaviour(output=None, seeds=EVAL_SEEDS, source="tuned"):
@@ -200,7 +197,7 @@ def _summarise(name, chosen, episodes):
     }
     report = {
         "algorithm": name,
-        "checkpoint": str(chosen["path"]),
+        "checkpoint": _stored_checkpoint(chosen["path"]),
         "trial": chosen["trial"],
         "run_seed": chosen["seed"],
         "tuned": chosen["tuned"],
@@ -373,9 +370,22 @@ def _is_tuned_output(output):
     return any(resolved == path.resolve() for path in _TUNED_OUTPUTS)
 
 
+def _stored_checkpoint(path):
+    """Keep the project-relative path. The drive prefix is not used."""
+    path = Path(path)
+    try:
+        return path.resolve().relative_to(PROJECT_ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _path_parts(path):
+    return Path(str(path).replace("\\", "/")).parts
+
+
 def _checkpoint_matches(path, source):
     folder = "official" if source == "baseline" else "tuning"
-    return folder in Path(path).parts
+    return folder in _path_parts(path)
 
 
 def main():
