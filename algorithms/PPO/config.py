@@ -1,7 +1,8 @@
 """PPO settings for the shared warehouse.
 
 Gamma, the hidden-layer widths, the step budget, and the run ids come from
-environment.config. Those stay the same for Q-learning, SARSA, REINFORCE,
+environment.config. 
+Those stay the same for Q-learning, SARSA, REINFORCE,
 and PPO. The values below belong to PPO only.
 """
 
