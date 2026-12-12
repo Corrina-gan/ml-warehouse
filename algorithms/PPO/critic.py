@@ -9,19 +9,16 @@ the return produced by generalized advantage estimation.
 The input matches the actor: 71 observation values plus the agent-ID one-hot.
 The same critic weights serve both robots.
 """
-
 import numpy as np
 from torch import nn
 
 from environment.config import HIDDEN
 from shared.observation import INPUT_DIM
 
-
 def _orthogonal(layer, gain):
     nn.init.orthogonal_(layer.weight, gain)
     nn.init.constant_(layer.bias, 0.0)
     return layer
-
 
 def _hidden_widths(hidden):
     hidden = tuple(int(width) for width in hidden)

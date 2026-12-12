@@ -443,7 +443,6 @@ def load_agent(path):
     agent._load_weights(checkpoint)
     return agent
 
-
 def _settings_from_checkpoint(raw):
     """Accept a checkpoint saved before the entropy schedule and destination scale.
 
