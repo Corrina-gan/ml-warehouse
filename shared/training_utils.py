@@ -65,14 +65,17 @@ class Transition:
 
     @property
     def learning_reward(self):
+        """Sum of both robots' shaped rewards on this step."""
         return float(sum(self.learning_rewards))
 
     @property
     def team_reward(self):
+        """Sum of both robots' warehouse rewards. The shaped bonus is not included."""
         return team_reward(self.rewards)
 
     @property
     def done(self):
+        """True when this step ended the episode. The bootstrap mask stays open."""
         return self.terminated or self.truncated
 
 
@@ -85,6 +88,7 @@ class Episode:
 
     @property
     def length(self):
+        """How many shared steps were played."""
         return len(self.transitions)
 
     @property
@@ -133,6 +137,11 @@ def _reset(env, seed, on_episode_start):
 
 
 def _one_step(env, observations, choose_actions):
+    """Play one joint step and return the transition the update will train on.
+
+    rewards is the warehouse payment. learning_rewards adds each robot's
+    progress bonus on top of that payment.
+    """
     warehouse = env.unwrapped
     # Attach once. A second copy would break SARSA, which executes the action
     # it already chose for this exact observation object.
@@ -200,11 +209,13 @@ def _progress(env):
 
 
 def _raw_observation(observations):
+    """True when the vector is still the raw 71 values, with no task features."""
     first = np.asarray(observations[0]).reshape(-1)
     return first.shape[0] == OBS_SIZE
 
 
 def _robot_snapshot(agent, queue_ids):
+    """(column, row, carrying a queued shelf, carrying any shelf) for the progress bonus."""
     carried = agent.carrying_shelf
     carrying = carried is not None
     return (

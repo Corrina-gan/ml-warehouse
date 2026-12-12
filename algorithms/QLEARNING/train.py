@@ -79,6 +79,8 @@ def run_q_learning_episode(env, agent, seed, step_limit):
         length += 1
         true_terminal = is_true_terminal(step_index, transition.terminated, transition.truncated)
 
+        # Target is r + gamma * max Q(s', ·), or r on a true terminal.
+        # Unlike SARSA, the action executed next is not the action inside that target.
         if true_terminal:
             errors = agent.backup(transition.observations, transition.actions, reward)
         else:
@@ -92,6 +94,7 @@ def run_q_learning_episode(env, agent, seed, step_limit):
         if transition.done or length >= step_limit:
             break
 
+    # Epsilon stays fixed for every step above. The schedule moves once the episode has ended.
     agent.finish_episode()
     mean_abs_td = 0.0 if not abs_td else float(sum(abs_td) / len(abs_td))
     return {
@@ -131,6 +134,7 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
 
     try:
         while steps < budget:
+            # One episode of steps. The backup and the epsilon schedule run inside it.
             remaining = budget - steps
             stats = run_q_learning_episode(env, agent, seed=seed, step_limit=remaining)
             steps += stats["length"]
@@ -157,15 +161,19 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
             _print_episode(row, budget)
 
             if _due(steps, settings.eval_every_steps) and eval_episodes > 0:
+                # Greedy policy on held-out seeds. This check does not change the table.
                 score = _evaluate(agent, eval_episodes, eval_seeds)
                 last_eval_step = steps
                 eval_rows.append(_eval_row(steps, score))
                 print(format_score(score), flush=True)
+                # Raise the live budget toward 200k steps when deliveries are still rising.
                 budget, decision = extension_decision(budget, steps, eval_rows, settings.total_env_steps)
                 if decision is not None and extension_note is None:
+                    # This score is the comparison number. Later steps must not replace it.
                     comparison_score = score
                     extension_note = decision
                     if decision["extended"]:
+                        # Table at the original budget, separate from the extended checkpoint below.
                         agent.save(directory / "qlearning.npz")
                         print(
                             f"saved the {settings.total_env_steps}-step comparison policy",
@@ -179,15 +187,18 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
 
     extended = bool(extension_note and extension_note["extended"])
     if extended:
+        # Table after the extra steps. qlearning.npz already holds the comparison policy.
         agent.save(directory / "qlearning_extended.npz")
         print(f"saved the {steps}-step policy", flush=True)
     else:
         agent.save(directory / "qlearning.npz")
     if eval_episodes > 0 and last_eval_step != steps:
+        # Score the stopping step when it was not already a greedy checkpoint.
         score = _evaluate(agent, eval_episodes, eval_seeds)
         eval_rows.append(_eval_row(steps, score))
         print(format_score(score), flush=True)
 
+    # When the run continued, report the frozen budget score rather than the later one.
     official = comparison_score if comparison_score is not None else score
     _write_csv(directory / "training_log.csv", training_rows)
     _write_csv(directory / "eval_log.csv", eval_rows)
@@ -252,6 +263,7 @@ def _print_episode(row, total_steps):
 
 
 def _eval_row(steps, score):
+    """One held-out greedy checkpoint, flattened for eval_log.csv."""
     return {
         "env_steps": steps,
         "team_return_mean": score["team_return_mean"],
@@ -265,6 +277,11 @@ def _eval_row(steps, score):
 
 
 def _write_final_score(directory, score, summary_name="final_summary.csv", episodes_name="final_episodes.csv"):
+    """Write one greedy score as a metric table and a per-episode table.
+
+    The default names are the comparison score. An extended run passes
+    different names so the longer score does not overwrite that table.
+    """
     summary_path = directory / summary_name
     episodes_path = directory / episodes_name
     with summary_path.open("w", newline="", encoding="utf-8") as handle:
@@ -315,6 +332,12 @@ def _write_protocol(
     extended=False,
     extended_return=None,
 ):
+    """Write protocol.json for this seed.
+
+    final_team_return_mean is the comparison score. When training continues
+    past the planned budget, extended_team_return_mean holds the later score
+    and final_team_return_mean stays at the original budget.
+    """
     protocol = {
         "algorithm": "Q-learning",
         "run_seed": run_seed,
@@ -367,6 +390,7 @@ def _write_protocol(
 
 
 def _write_csv(path, rows):
+    """Write a log whose columns are the keys of the first row. No rows leaves an empty file."""
     if not rows:
         path.write_text("", encoding="utf-8")
         return
@@ -377,6 +401,7 @@ def _write_csv(path, rows):
 
 
 def _write_comparison(path, scores):
+    """One row per seed. team_return_mean is the number compared across algorithms."""
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(
@@ -403,6 +428,12 @@ def _write_comparison(path, scores):
 
 
 def main(argv=None):
+    """Train the requested seeds and write comparison.csv.
+
+    Omitting --seed runs every id in SEEDS. The default step budget is the
+    shared protocol. A seed whose deliveries are still rising at that budget
+    continues toward 200,000 steps, and comparison.csv keeps the earlier score.
+    """
     parser = argparse.ArgumentParser(description="Train Q-learning on the shared warehouse.")
     parser.add_argument("--seed", type=int, default=None, help="One run id from SEEDS. Omit to run every seed.")
     parser.add_argument(
@@ -420,6 +451,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args(argv)
 
+    # Flags replace single fields. Everything else stays on the protocol defaults.
     changes = {}
     if args.steps is not None:
         changes["total_env_steps"] = args.steps
@@ -437,6 +469,7 @@ def main(argv=None):
     if args.eval_episodes < 0:
         raise ValueError("eval episodes cannot be negative")
 
+    # Each seed is an independent run. comparison.csv pools their official scores.
     run_seeds = SEEDS if args.seed is None else (args.seed,)
     check_contract()
     args.output.mkdir(parents=True, exist_ok=True)

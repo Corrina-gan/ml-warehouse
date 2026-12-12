@@ -2,6 +2,8 @@ import gymnasium as gym
 
 
 class MultiAgentObservationSpace(list):
+    """One Gymnasium observation space per robot."""
+
     def __init__(self, ma_space):
         for x in ma_space:
             assert isinstance(x, gym.spaces.space.Space)
@@ -22,6 +24,8 @@ class MultiAgentObservationSpace(list):
 
 
 class MultiAgentActionSpace(list):
+    """One Gymnasium action space per robot."""
+
     def __init__(self, ma_space):
         for x in ma_space:
             assert isinstance(x, gym.spaces.space.Space)

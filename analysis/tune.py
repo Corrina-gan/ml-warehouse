@@ -335,6 +335,10 @@ def load_tuning(output_dir=DEFAULT_OUTPUT):
 
 
 def _check_search(algorithm, steps, run_seed, eval_episodes):
+    """Confirm the search is a known algorithm scored on the fixed validation seeds.
+
+    A trial is one hyperparameter setting, trained on seeds 0, 1, and 2.
+    """
     if algorithm not in SEARCH:
         raise ValueError(f"unknown algorithm {algorithm!r}")
     if steps < 1:
@@ -517,6 +521,7 @@ def _one_trial(spec, index, tuned, steps, validation, root):
 
 
 def _trial_record(spec, index, steps, tuned, validation, per_seed, complete):
+    """Summarise one hyperparameter setting trained on seeds 0, 1, and 2."""
     returns = [float(row["team_return_mean"]) for row in per_seed]
     mean_return, spread = _mean_std(returns)
     return {
@@ -614,6 +619,11 @@ def _select(finished):
 
 
 def _selection_payload(name, best, steps, validation):
+    """Store the winning trial and each seed's validation score.
+
+    The checkpoint taken from that trial is the seed with the highest
+    validation return.
+    """
     return {
         "algorithm": name,
         "stage": "selected",
@@ -644,6 +654,7 @@ def _selection_payload(name, best, steps, validation):
 
 
 def _write_trials(path, records):
+    """Write one row per trial: the setting and the validation scores of seeds 0, 1, and 2."""
     keys = []
     fixed = (
         "trial",
@@ -688,6 +699,7 @@ def _flat_trial(record):
 
 
 def _write_comparison(path, scores):
+    """Write the held-out score of each training seed for the selected trial."""
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(
@@ -774,6 +786,12 @@ def tuned_winner(records):
 
 
 def main(argv=None):
+    """Search each algorithm, then score the winning trial on the evaluation seeds.
+
+    A trial is one hyperparameter setting trained on seeds 0, 1, and 2.
+    The checkpoint kept from that trial is the seed with the highest
+    validation return.
+    """
     parser = argparse.ArgumentParser(description="Tune the warehouse algorithms.")
     parser.add_argument(
         "--algorithm",

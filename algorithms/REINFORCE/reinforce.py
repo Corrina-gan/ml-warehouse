@@ -111,6 +111,11 @@ class REINFORCEAgent:
     """
 
     def __init__(self, settings=None):
+        """Build the shared policy, the baseline, and an Adam optimizer for each.
+
+        A positive replay setup also attaches self-imitation replay. Otherwise
+        each finished episode is used once.
+        """
         if not PARAM_SHARING:
             raise ValueError("this REINFORCE agent uses one shared network for both robots")
         if LEARNING_SIGNAL != "individual":
@@ -230,11 +235,14 @@ class REINFORCEAgent:
         returns = torch.cat([data.returns for data in batch])
 
         advantages = self._advantages(features, returns)
+        # Normalising the advantage reduces the gradient scale across episodes.
         if float(advantages.std()) > 1e-6:
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
 
         self.policy.train()
         distribution = self._distribution(features, blocked, blocked_back, toggle_closed)
+        # Monte Carlo policy gradient: increase the log-probability of actions
+        # with a positive advantage.
         policy_loss = -(distribution.log_prob(actions) * advantages).mean()
         entropy = distribution.entropy().mean()
         self._step(self.policy_optimizer, self.policy, policy_loss - entropy_coef * entropy)
@@ -335,6 +343,7 @@ class REINFORCEAgent:
         changed = (np.abs(next_features[..., :8] - features[..., :8]) > 0.5).any(axis=-1) & (actions != NOOP)
 
         def by_robot(array):
+            """Put the robot axis first so the tensor matches the shared policy."""
             return torch.as_tensor(np.ascontiguousarray(np.swapaxes(array, 0, 1)), device=self.device)
 
         return EpisodeData(
@@ -394,6 +403,7 @@ class REINFORCEAgent:
         return total / max(updates, 1)
 
     def save(self, path):
+        """Save the policy, the baseline, and the settings. Returns the path written."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         torch.save(
@@ -407,6 +417,11 @@ class REINFORCEAgent:
         return path
 
     def load(self, path):
+        """Load policy and baseline weights from path and return the checkpoint.
+
+        A checkpoint with GRU weights rebuilds RecurrentPolicy. Any other
+        checkpoint rebuilds the feedforward policy.
+        """
         checkpoint = _read_checkpoint(path, self.device)
         self._load_weights(checkpoint)
         return checkpoint

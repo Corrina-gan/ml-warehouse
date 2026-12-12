@@ -1,3 +1,8 @@
+"""Warehouse playback: before versus after training, a shelf request, or all four policies.
+
+A saved policy is the best tuned checkpoint in results/tuning when that search
+exists, and otherwise the default run in results/official.
+"""
 import streamlit as st
 
 from app_pages.shelf_request import show_shelf_request

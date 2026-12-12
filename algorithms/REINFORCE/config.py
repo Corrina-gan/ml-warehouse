@@ -62,6 +62,11 @@ class REINFORCESettings:
     replay_coef: float = 0.0
 
     def __post_init__(self):
+        """Store hidden widths as ints and reject a run that cannot train.
+
+        Replay is all or nothing: size, updates, episodes, and the coefficient
+        are positive together, or all stay zero so the update stays on-policy.
+        """
         # The hyperparameter search passes hidden as a list.
         object.__setattr__(self, "hidden", tuple(int(width) for width in self.hidden))
         if self.episodes_per_update < 1:
@@ -102,6 +107,7 @@ class REINFORCESettings:
         return "off-policy-replay" if self.off_policy_enabled else "on-policy"
 
     def as_dict(self):
+        """Settings for the protocol file and the checkpoint. hidden is a list."""
         values = asdict(self)
         values["hidden"] = list(self.hidden)
         return values

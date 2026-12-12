@@ -51,6 +51,7 @@ def _saved_csv(path):
 
 
 def load_official_comparisons():
+    """Held-out comparison tables from results/official, results/baseline, and results/ensemble."""
     comparisons = {
         item["name"]: _saved_csv(RESULTS / "official" / item["key"] / "comparison.csv")
         for item in ALGORITHMS
@@ -111,6 +112,7 @@ def load_default_test_returns():
 
 
 def load_official_learning_curves():
+    """Held-out reward during training of the default runs, from results/official eval logs."""
     logs = []
     for item in ALGORITHMS:
         for seed in SEEDS:
@@ -167,6 +169,7 @@ def measure_action_counts(algorithm, weights_path, weights_mtime, seeds):
     counts = [0] * len(ACTION_NAMES)
 
     def count_actions(observations):
+        """Count each greedy action from both robots, then return those actions so the episode continues."""
         actions = choose_actions(observations)
         for action in actions:
             counts[int(action)] += 1
@@ -270,6 +273,12 @@ def _best_checkpoint(key):
 
 
 def _load_algorithm(name, key):
+    """Scores, episodes, and the training log for one algorithm's best tuned checkpoint.
+
+    That checkpoint is the training seed with the highest validation return
+    inside the selected trial in results/tuning, not the default run in
+    results/official.
+    """
     chosen = _best_checkpoint(key)
     if chosen is None:
         return {"name": name, "folder": f"tuning/{key}", "status": "missing", "reason": ""}
@@ -398,6 +407,7 @@ def _all_seed_rows(name, key, chosen):
 
 
 def _protocol_problems(protocol, seed, expected_gamma):
+    """Mismatches that exclude a tuned seed: step budget, discount, or hidden-layer size."""
     settings = protocol.get("settings") or {}
     steps = settings.get("total_env_steps", protocol.get("total_env_steps"))
     gamma = settings.get("gamma", protocol.get("gamma"))
@@ -444,6 +454,7 @@ def _nonzero_rollouts(curve):
 
 
 def _load_random():
+    """Random-policy returns on the shared held-out episodes, from results/baseline."""
     episode_path = RESULTS / "baseline" / "random_policy_episodes.csv"
     if not episode_path.is_file():
         return None
@@ -470,6 +481,7 @@ def _load_random():
 
 
 def _load_long_ppo():
+    """Mean return of the longer PPO run in results/ppo_long when it did not use the shared step budget."""
     root = RESULTS / "ppo_long"
     comparison = root / "comparison.csv"
     if not comparison.is_file():
@@ -529,6 +541,7 @@ def _success_detail(names, success_value):
 
 
 def _consistent_detail(official, consistent, consistent_value, best_value, flat_zero):
+    """Validation-card sentence for the lowest reward spread among the best tuned checkpoints."""
     if flat_zero:
         return "Every evaluation episode returned 0, so the standard deviation is 0."
     names = set(consistent)
@@ -551,6 +564,7 @@ def _low_delivery(item, best_value):
 
 
 def _conclusion(official, missing, excluded, best, best_value, flat_zero):
+    """Validation findings for the best tuned checkpoints, including missing and excluded algorithms."""
     sentences = []
     if missing:
         noun = _join(missing)
@@ -679,6 +693,7 @@ def _conclusion(official, missing, excluded, best, best_value, flat_zero):
 
 
 def _fastest_detail(official, timed, fastest_value):
+    """Validation-card sentence for the shortest training time among the best tuned checkpoints."""
     if not timed:
         return "The tuned result files do not record wall-clock training time."
     minutes = fastest_value / 60

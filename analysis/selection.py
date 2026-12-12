@@ -134,6 +134,7 @@ def _baseline_root(results, folders):
 
 
 def _per_seed(results):
+    """One row per official 100,000-step run, from the saved training and eval logs."""
     rows = []
     for item in ALGORITHMS:
         root = _baseline_root(results, item["baselines"])
@@ -186,6 +187,7 @@ def _last(log, column):
 
 
 def _summarise(per_seed):
+    """Average each algorithm's official 100,000-step runs into one comparison row."""
     rows = []
     for name, group in per_seed.groupby("Algorithm", sort=False):
         entropy = group["Final entropy"].dropna()
@@ -331,6 +333,7 @@ def _shortlist(results):
 
 
 def _requirement_table(results):
+    """Rank the official 100,000-step runs and mark the shortlisted algorithms."""
     transfer = _transfer_means(results)
     rows = []
     for item in ALGORITHMS:
@@ -386,6 +389,7 @@ def _requirement_table(results):
 
 
 def _seed_score(directory):
+    """Greedy score at 100,000 steps for one official run, plus the early-window return."""
     evaluated = pd.read_csv(directory / "eval_log.csv")
     steps = evaluated["env_steps"].astype(float)
     at_budget = evaluated.loc[steps == float(TOTAL_ENV_STEPS)]

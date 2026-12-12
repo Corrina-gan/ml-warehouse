@@ -67,6 +67,7 @@ class PPOSettings:
     eval_every_steps: int = EVAL_EVERY_STEPS
 
     def as_dict(self):
+        """Settings for the protocol file and the checkpoint. hidden is a list."""
         values = asdict(self)
         values["hidden"] = list(self.hidden)
         return values

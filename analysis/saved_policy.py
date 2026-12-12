@@ -123,6 +123,7 @@ def _spec(key):
 
 
 def _load(key, path):
+    """Rebuild the agent class that matches the file type and load the weights."""
     spec = _spec(key)
     if spec["key"] == "qlearning":
         agent = QLearningAgent()

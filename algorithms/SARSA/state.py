@@ -80,6 +80,8 @@ def state_key(observation):
 
     here = _cell_start(_HERE)
     ahead = _cell_start(_AHEAD_CELL[direction])
+    # Column, row, facing, carrying, and whether this cell's shelf is requested,
+    # then the cell ahead. _offset_signs appends the shelf, goal, and path signs.
     return (
         int(obs[0]),
         int(obs[1]),
@@ -107,6 +109,11 @@ def _offset_signs(obs):
 
 
 def _sign(value):
+    """Map one offset to -1, 0, or 1 so distance does not split the table key.
+
+    Values within 1e-6 of zero count as zero, so a rounding error does not
+    create an extra state.
+    """
     if value > 1e-6:
         return 1
     if value < -1e-6:

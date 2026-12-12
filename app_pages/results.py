@@ -57,6 +57,7 @@ _untrained_deliveries = st.cache_data(show_spinner="Evaluating the untrained pol
 
 
 def _before_after_section(runs):
+    """Validation comparison of deliveries before training and after the best tuned checkpoint."""
     if not runs:
         st.info("A saved tuned result is needed for this comparison.")
         return
@@ -105,6 +106,7 @@ def _before_after_section(runs):
 
 
 def _action_distribution():
+    """Validation shares of greedy actions from the best tuned checkpoint, or the default in results/official."""
     from analysis.tune import VALIDATION_SEEDS
     from app_pages.warehouse_view import _checkpoint
 
@@ -170,6 +172,7 @@ def _action_distribution():
 
 
 def _training_section(runs):
+    """Training curves for the best tuned checkpoints, plus default held-out learning curves."""
     with st.expander("Held-out evaluation learning curves"):
         _official_learning_curves()
     curves = [item for item in runs if item["training"] is not None and len(item["training"])]
@@ -252,6 +255,7 @@ def _training_section(runs):
 
 
 def _official_learning_curves():
+    """Held-out learning curves for the default runs in results/official."""
     frame = load_official_learning_curves()
     if frame.empty:
         st.info("No evaluation logs for the default configurations are available.")
@@ -281,6 +285,7 @@ def _comparison_table(scores):
 
 
 def _show_saved_comparison(frame):
+    """Held-out table of the default runs, Random, and the ensemble, ranked by mean team reward."""
     reward = "Mean team reward"
     ranks = frame[reward].rank(method="min", ascending=False)
     results = ranks.map(lambda rank: "Highest reward" if rank == 1 else f"Rank {int(rank)}", na_action="ignore")
@@ -303,6 +308,7 @@ def _show_saved_comparison(frame):
 
 
 def _default_comparison_section():
+    """Held-out scores for results/official, the random baseline, and the ensemble."""
     scores, random, ensemble = load_official_comparisons()
     with st.expander("Default configurations, Random, and Ensemble"):
         st.caption(
@@ -332,6 +338,7 @@ def _default_comparison_section():
 
 
 def _metrics_section(runs):
+    """Validation charts of mean team return and success rate for the best tuned checkpoints."""
     scored = _scored_frame(runs, None)
     if scored.empty:
         st.info("No evaluation results are available yet.")
@@ -360,6 +367,7 @@ def _metrics_section(runs):
 
 
 def _more_metrics(runs, random_floor):
+    """Validation charts of training time and reward spread for the best tuned checkpoints."""
     scored = _scored_frame(runs, random_floor)
     if scored.empty:
         st.info("No evaluation results are available yet.")
@@ -395,6 +403,7 @@ def _more_metrics(runs, random_floor):
 
 
 def _seed_section(runs):
+    """Validation scores for every training seed in the selected trial, marking the checkpoint used in the charts."""
     if not runs:
         st.info("No completed runs are available yet.")
         return
@@ -446,6 +455,7 @@ def _seed_section(runs):
 
 
 def _held_out_results(runs, random_floor):
+    """Held-out test scores from results/tuning, with the random baseline when it is saved."""
     st.header("Final held-out test")
     training_seeds = ", ".join(map(str, SEEDS))
     st.caption(
@@ -486,6 +496,7 @@ def _held_out_results(runs, random_floor):
 
 
 def _default_vs_tuned(held_out):
+    """Held-out comparison of default policies in results/official and the tuned final scores."""
     defaults = load_default_test_returns()
     paired = held_out.loc[held_out["Algorithm"].isin(defaults)].copy()
     if paired.empty:
@@ -530,6 +541,7 @@ def _conclusion_section(findings):
 
 
 def _evaluation_section(findings):
+    """Validation cards for return, success rate, training time, and reward variation."""
     st.subheader("What do the results show?")
     st.caption("Each card uses that algorithm's best training seed.")
     cards = [
@@ -548,6 +560,7 @@ def _evaluation_section(findings):
 
 
 def _scored_frame(runs, random_floor):
+    """Validation rows of mean return, success rate, and training minutes for the charts."""
     rows = []
     for item in runs:
         rows.append(
@@ -573,6 +586,7 @@ def _scored_frame(runs, random_floor):
 
 
 def _spread_frame(runs):
+    """Validation mean team return and one standard deviation for each best tuned checkpoint."""
     rows = []
     for item in runs:
         mean = float(item["mean_return"])
@@ -596,6 +610,7 @@ def _spread_frame(runs):
 
 
 def _spread_chart(frame):
+    """Validation chart of mean team return with a one-standard-deviation whisker."""
     present = [name for name in CHART_ORDER if name in set(frame["Algorithm"])]
     peak = max(float(frame["High"].max()), float(frame["Mean"].max()), 1.0)
     y_scale = alt.Scale(domain=[0, peak * 1.22], nice=False)
@@ -651,6 +666,7 @@ def _spread_chart(frame):
 
 
 def _time_chart(frame):
+    """Validation chart of training minutes for the best tuned checkpoints."""
     present = [name for name in CHART_ORDER if name in set(frame["Algorithm"])]
     order = present
     peak = float(frame["Training minutes"].max())
@@ -716,6 +732,7 @@ def _time_chart(frame):
 
 
 def _time_finding(runs):
+    """Validation note on which tuned checkpoint trained fastest and whether its reward also leads."""
     timed = [item for item in runs if item["train_seconds"] is not None]
     if not timed:
         return None
@@ -738,6 +755,7 @@ def _time_finding(runs):
 
 
 def _bar(frame, column, title, top, text_format, axis_format=None):
+    """Bar chart shared by the held-out test and the validation reward and success charts."""
     present = [name for name in CHART_ORDER if name in set(frame["Algorithm"])]
     y_kwargs = {"title": title}
     if top is not None:
@@ -787,6 +805,7 @@ def _average_seeds(frame):
 
 
 def _training_signal_chart(frame, field, title, algorithms, colors):
+    """Training-curve chart of one logged update signal at 10,000-step milestones."""
     if field not in frame:
         return None
     milestones = range(10_000, TOTAL_ENV_STEPS + 1, 10_000)
@@ -829,6 +848,7 @@ def _training_signal_chart(frame, field, title, algorithms, colors):
 
 
 def _reward_caption(runs):
+    """Training-curve note of how many tuned-log rollouts had a team reward above zero."""
     parts = []
     for item in runs:
         counts = item["nonzero_rollouts"]

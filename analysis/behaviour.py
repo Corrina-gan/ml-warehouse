@@ -105,6 +105,7 @@ def run_behaviour(output=None, seeds=EVAL_SEEDS, source="tuned"):
 
 
 def load_report(output=OUTPUT):
+    """Read behaviour.json, or return None when that report has not been written."""
     path = Path(output) / "behaviour.json"
     if not path.is_file():
         return None
@@ -112,7 +113,12 @@ def load_report(output=OUTPUT):
 
 
 def _trace(choose_actions, seed):
-    """One greedy episode with the warehouse facts the reward does not store."""
+    """Score one greedy episode and count deliveries, failed pickups, and wasted toggles.
+
+    The reward does not store these warehouse facts. A failed pickup is an
+    empty robot that toggles load and is still empty. A wasted toggle is any
+    toggle that leaves the load unchanged, including those failed pickups.
+    """
     env = make_warehouse()
     try:
         warehouse = env.unwrapped
@@ -179,6 +185,7 @@ def _trace(choose_actions, seed):
 
 
 def _summarise(name, chosen, episodes):
+    """Add the traced episodes into robot, shelf, toggle, and adaptation totals."""
     robot_count = max(len(episode["robot_deliveries"]) for episode in episodes)
     robots = []
     for index in range(robot_count):
@@ -215,6 +222,11 @@ def _summarise(name, chosen, episodes):
 
 
 def _adaptation(episodes):
+    """Measure deliveries before and after the request queue changes.
+
+    The first change splits each episode. Steps from a change to the next
+    delivery are the wait, and a change with no later delivery is unresolved.
+    """
     before = []
     after = []
     gaps = []
@@ -249,6 +261,7 @@ def _adaptation(episodes):
 
 
 def _remarks(report, episodes):
+    """Sentences on the robot gap, wasted toggles, and the response to a queue change."""
     robots = report["robots"]
     averages = ", ".join(
         f"{row['robot']} {row['average_deliveries']:.2f}" for row in robots
@@ -311,6 +324,7 @@ def _regions_from_shelves(shelves):
 
 
 def _merge_shelves(episodes):
+    """Sum how often each shelf was requested and delivered across episodes."""
     requested = {}
     delivered = {}
     for episode in episodes:
@@ -379,6 +393,7 @@ def _checkpoint_matches(path, source):
 
 
 def main():
+    """Trace the tuned or baseline checkpoints and write the behaviour report."""
     parser = argparse.ArgumentParser(
         description="Score saved checkpoints on robot and shelf delivery checks."
     )

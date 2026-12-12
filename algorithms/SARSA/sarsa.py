@@ -63,7 +63,11 @@ _STAY = (NOOP, LEFT, RIGHT)
 
 
 def sarsa_target(reward, next_q, gamma, terminal):
-    """Scalar TD target. A terminal step drops the next-state term."""
+    """Scalar TD target. A terminal step drops the next-state term.
+
+    A continuing step returns reward + gamma * next_q, where next_q is
+    Q(s', a') for the epsilon-greedy action already chosen.
+    """
     reward = float(reward)
     if terminal:
         return reward
@@ -74,6 +78,7 @@ class QTable:
     """Q(s, a) stored sparsely. A missing state reads as initial_q."""
 
     def __init__(self, n_actions, initial_q):
+        """Empty sparse table. A row is stored only when that state is first updated."""
         if n_actions < 1:
             raise ValueError("the table needs at least one action")
         self.n_actions = int(n_actions)
@@ -84,6 +89,7 @@ class QTable:
         return len(self.rows)
 
     def get(self, state, action):
+        """Q(s, a) for the on-policy target. An unseen state returns initial_q."""
         row = self.rows.get(state)
         if row is None:
             return self.initial_q
@@ -104,7 +110,11 @@ class QTable:
         return float(row[allowed].max())
 
     def update(self, state, action, target, alpha):
-        """Apply one tabular step. Returns the TD error target - Q(s, a)."""
+        """Apply one tabular step. Returns the TD error target - Q(s, a).
+
+        The stored value moves by alpha times that error, toward the target
+        the caller built. Q-learning and SARSA differ only in that target.
+        """
         row = self.rows.get(state)
         if row is None:
             row = np.full(self.n_actions, self.initial_q, dtype=np.float64)
@@ -144,6 +154,13 @@ class SARSAAgent:
     """Shared Q-table, epsilon-greedy behaviour, and greedy evaluation."""
 
     def __init__(self, settings=None, seed=0):
+        """One shared Q-table and the RNG that draws the on-policy actions.
+
+        Both robots write that table. The action this RNG draws is the same
+        a' the backup reads. seed affects only those draws. Epsilon starts
+        at the schedule's value for episode 0. The recent-turn memory is
+        for greedy playback only, not for the SARSA update.
+        """
         if not PARAM_SHARING:
             raise ValueError("this SARSA agent uses one shared table for both robots")
         if LEARNING_SIGNAL != "individual":
@@ -279,12 +296,22 @@ class SARSAAgent:
         return corrected
 
     def _epsilon_greedy(self, state, observation, rows, cols, mask_toggle):
+        """Behaviour action for one robot. SARSA backs up this same draw as a'."""
         legal = legal_action_ids(observation, rows, cols, mask_toggle)
+        # Probability epsilon: ignore Q and sample a legal action uniformly.
+        # Otherwise act greedy. Either choice is the action the on-policy target reads.
         if float(self.rng.random()) < self.epsilon:
             return int(self.rng.choice(legal))
         return self.q.greedy_action(state, self.rng, deterministic=False, legal=legal)
 
     def _backup_each(self, observations, actions, reward, terminal, next_observations=None, next_actions=None):
+        """On-policy backup for every robot. Returns each robot's TD error.
+
+        On a continuing step the target is r + gamma * Q(s', a'), where a'
+        is the epsilon-greedy action already chosen for s'. Q-learning would
+        put the max over s' there instead. A true terminal targets r alone.
+        r is that robot's learning reward, not the logged team sum.
+        """
         if len(observations) != N_AGENTS or len(actions) != N_AGENTS:
             raise ValueError(f"expected {N_AGENTS} observations and actions")
         errors = []

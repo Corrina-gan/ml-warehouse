@@ -77,6 +77,13 @@ def write_episode_debug(directory, episode_index, transitions, probabilities=Non
 
 
 def _step_rows(transitions, probabilities):
+    """One row per robot per step, including the action that actually took effect.
+
+    Observation index 2 is the carrying bit. The task value at OBS_SIZE + 4
+    is 1 while that carried shelf is still requested. A repeated state is a
+    cell and facing seen earlier in the episode. A forward-back lands on the
+    cell just left, and spinning starts on the second turn that does not move.
+    """
     rows = []
     seen = [set() for _robot in range(N_AGENTS)]
     left_from = [None] * N_AGENTS
@@ -143,6 +150,11 @@ def _step_rows(transitions, probabilities):
 
 
 def _summary(episode_index, steps):
+    """Collapse the step rows into one CSV record of action counts, deliveries, and pace faults.
+
+    Per-robot columns match _SUMMARY_FIELDS. The mean toggle probability is
+    filled only when the trace stored an action distribution.
+    """
     counts = {name: 0 for name in ("noop", "forward", "backward", "left", "right", "toggle_load")}
     key = {
         "No Operation": "noop",
@@ -249,6 +261,7 @@ def _applied_action(before, after, chosen):
 
 
 def _turn_between(before_direction, after_direction):
+    """RIGHT for one clockwise step. Any other change, including an unknown facing, is LEFT."""
     if before_direction not in _CLOCKWISE or after_direction not in _CLOCKWISE:
         return LEFT
     start = _CLOCKWISE.index(before_direction)
@@ -286,6 +299,7 @@ def _shelf_distance(observation):
 
 
 def _orientation(observation):
+    """Facing name from the four direction bits, or unknown when they are not a one-hot."""
     bits = observation[3:7] > 0.5
     if int(bits.sum()) != 1:
         return "unknown"

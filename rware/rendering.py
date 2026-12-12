@@ -85,6 +85,8 @@ def get_display(spec):
 
 
 class Viewer(object):
+    """Draw the grid, shelves, goals, and robots for a human window."""
+
     def __init__(self, world_size):
         display = get_display(None)
         self.rows, self.cols = world_size

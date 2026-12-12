@@ -59,6 +59,7 @@ RUNNERS = {
 
 
 def main(argv=None):
+    """Run the 1,000-step check. Files under results/smoke are not the comparison runs."""
     parser = argparse.ArgumentParser(description="Smoke-test training and evaluation.")
     parser.add_argument("--steps", type=int, default=1000, help="Environment steps for seed 0.")
     parser.add_argument("--eval-episodes", type=int, default=1, help="Greedy episodes after training.")

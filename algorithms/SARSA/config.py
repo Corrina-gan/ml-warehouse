@@ -28,20 +28,33 @@ EPSILON_SCHEDULES = ("constant", "decaying", "glie")
 class SARSASettings:
     """One SARSA run. Defaults match the shared comparison protocol."""
 
+    # Discount on Q(s', a') in the on-policy TD target.
     gamma: float = GAMMA
     # Tabular step size. 1 replaces the stored value with the target.
     alpha: float = 0.1
+    # Probability of a random legal action on episode 0, before the schedule moves.
     epsilon_start: float = 1.0
     # Used by the decaying schedule. Constant ignores it. GLIE ignores it
     # because that schedule is required to approach 0.
     epsilon_min: float = 0.05
+    # Schedule applied after each episode. The comparison protocol uses decaying.
     epsilon_schedule: str = "decaying"
     # Unseen states read as this value. 0 is the usual tabular start.
     initial_q: float = 0.0
+    # Planned environment-step budget. The comparison score is read at this count.
+    # Training may continue past it; this value stays the original budget.
     total_env_steps: int = TOTAL_ENV_STEPS
+    # Steps between greedy checks. Extension compares the budget check with the previous one.
     eval_every_steps: int = EVAL_EVERY_STEPS
 
     def __post_init__(self):
+        """Reject settings the backup cannot apply.
+
+        Alpha must lie in (0, 1]: values below 1 move Q part of the way
+        to the target, and 1 replaces the stored value. Gamma and both
+        epsilons must lie in [0, 1]. The decaying schedule also needs a
+        floor that is not above the start.
+        """
         if self.epsilon_schedule not in EPSILON_SCHEDULES:
             names = ", ".join(EPSILON_SCHEDULES)
             raise ValueError(f"epsilon_schedule must be one of {names}, got {self.epsilon_schedule!r}")
@@ -71,6 +84,7 @@ class SARSASettings:
         return max(1, math.ceil(self.total_env_steps / MAX_STEPS))
 
     def as_dict(self):
+        """Field values for protocol.json, plus the episode count the decay spans."""
         values = asdict(self)
         values["planned_episodes"] = self.planned_episodes()
         return values

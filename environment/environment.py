@@ -36,6 +36,12 @@ class _ShelfGuard(gym.Wrapper):
     """
 
     def step(self, actions, *, owned_shelves=None):
+        """Rewrite a forward or backward into a wait when it would enter or cross a standing shelf.
+
+        The assigned pickup step is left unchanged. The caller still records
+        the original action; only the warehouse receives the wait.
+        owned_shelves, when passed, is the shelf list for each robot.
+        """
         from shared.action_mask import empty_shelf_backwards, empty_shelf_forwards
 
         warehouse = self.unwrapped

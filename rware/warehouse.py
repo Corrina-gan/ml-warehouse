@@ -1,3 +1,11 @@
+"""Robotic-warehouse grid simulator.
+
+Robots move on a grid and pick up requested shelves with the toggle-load
+action. A delivery is scored when a requested shelf is on a goal, including
+while a robot is still carrying it. The six actions are no-op, forward,
+backward, turn left, turn right, and toggle load.
+"""
+
 from collections import OrderedDict
 from enum import Enum
 from typing import List, Tuple, Optional, Dict
@@ -29,6 +37,8 @@ class _VectorWriter:
 
 
 class Action(Enum):
+    """No-op, forward, backward, turn left, turn right, and toggle load."""
+
     NOOP = 0
     FORWARD = 1
     BACKWARD = 2
@@ -38,6 +48,8 @@ class Action(Enum):
 
 
 class Direction(Enum):
+    """Facing of a robot: up, down, left, or right."""
+
     UP = 0
     DOWN = 1
     LEFT = 2
@@ -54,12 +66,16 @@ _DIRECTION_STEP = {
 
 
 class RewardType(Enum):
+    """Who is paid for a delivery: every robot, the robot on the goal, or two stages."""
+
     GLOBAL = 0
     INDIVIDUAL = 1
     TWO_STAGE = 2
 
 
 class ObservationType(Enum):
+    """Dict, flattened vector, image, or image-plus-features observations."""
+
     DICT = 0
     FLATTENED = 1
     IMAGE = 2
@@ -90,6 +106,8 @@ class Entity:
 
 
 class Agent(Entity):
+    """A robot with a facing, an optional carried shelf, and a requested action."""
+
     counter = 0
 
     def __init__(self, x: int, y: int, dir_: Direction, msg_bits: int):
@@ -135,6 +153,8 @@ class Agent(Entity):
 
 
 class Shelf(Entity):
+    """A shelf that occupies one cell and may be carried by a robot."""
+
     counter = 0
 
     def __init__(self, x, y):
@@ -147,6 +167,8 @@ class Shelf(Entity):
 
 
 class Warehouse(gym.Env):
+    """Multi-robot warehouse where a requested shelf scores when it is on a goal."""
+
     metadata = {
         "render_modes": ["human", "rgb_array"],
         "render_fps": 10,
@@ -605,6 +627,13 @@ class Warehouse(gym.Env):
         return obs
 
     def _get_default_obs(self, agent):
+        """Build one robot's non-image observation from its state and sensor window.
+
+        Records location, whether a shelf is carried, facing, and highway status.
+        The window then notes nearby robots (presence, facing, message) and shelves
+        (presence and whether that shelf is requested). Fast mode writes a flat
+        vector; otherwise the result is a dictionary.
+        """
         min_x = agent.x - self.sensor_range
         max_x = agent.x + self.sensor_range + 1
 
@@ -729,6 +758,7 @@ class Warehouse(gym.Env):
         return obs
 
     def _make_obs(self, agent):
+        """Return this robot's image, image-plus-features, or default observation."""
         if self.image_obs:
             return self._make_img_obs(agent)
         elif self.image_dict_obs:
@@ -764,6 +794,10 @@ class Warehouse(gym.Env):
             self.grid[_LAYER_AGENTS, a.y, a.x] = a.id
 
     def reset(self, seed=None, options=None):
+        """Place shelves on non-highway cells, spawn robots at random, and sample requests.
+
+        Returns one observation per robot and an info dict.
+        """
         if seed is not None:
             # setting seed
             super().reset(seed=seed, options=options)
@@ -813,6 +847,16 @@ class Warehouse(gym.Env):
     def step(
         self, actions: List[Action]
     ) -> Tuple[List[np.ndarray], List[float], bool, bool, Dict]:
+        """Apply every robot's action for one timestep.
+
+        Requested moves are resolved together so two robots cannot occupy one cell.
+        A toggle while empty picks up the shelf on the current cell if one is there.
+        A toggle while carrying puts the shelf down only when the cell is not a highway.
+        A requested shelf on a goal earns a reward, including while it is still carried,
+        and the request queue replaces it. RewardType.INDIVIDUAL pays the robot on that
+        goal; GLOBAL pays every robot. TWO_STAGE pays the robot on the goal half now
+        and half when that shelf is later set down off a highway.
+        """
         assert len(actions) == len(self.agents)
 
         for agent, action in zip(self.agents, actions):

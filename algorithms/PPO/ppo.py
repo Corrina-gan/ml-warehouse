@@ -128,6 +128,7 @@ class PPOAgent:
     """Collects stochastic actions for training and greedy actions for evaluate()."""
 
     def __init__(self, settings=None):
+        """Build the shared actor, the separate critic, and one Adam optimizer for both."""
         if not PARAM_SHARING:
             raise ValueError("this PPO agent uses one shared network for both robots")
         if LEARNING_SIGNAL != "individual":
@@ -281,6 +282,11 @@ class PPOAgent:
         result["explained_variance"] = _explained_variance(values_np.reshape(-1), returns.reshape(-1))
         return result
 
+    # Clipped surrogate: the ratio of the new action probability to the old one
+    # is limited to [1 - clip_eps, 1 + clip_eps], and the loss takes the
+    # pessimistic min of the clipped and unclipped terms. The value loss is
+    # the squared error of V(s) against the return. The entropy bonus is
+    # subtracted, so higher entropy lowers the loss.
     def _loss(
         self,
         features,
@@ -293,6 +299,7 @@ class PPOAgent:
         backward_blocked,
         toggle_blocked,
     ):
+        """One minibatch of the PPO objective, plus the metrics for the training log."""
         logits = self.actor(features)
         logits = mask_forward_logits(logits, blocked)
         logits = mask_backward_logits(logits, backward_blocked)
@@ -322,6 +329,7 @@ class PPOAgent:
         return loss, metrics
 
     def save(self, path):
+        """Save the actor, the critic, and the settings. Returns the path written."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         torch.save(
@@ -335,6 +343,7 @@ class PPOAgent:
         return path
 
     def load(self, path):
+        """Load actor and critic weights from path and return the checkpoint."""
         checkpoint = _read_checkpoint(path, self.device)
         self._load_weights(checkpoint)
         return checkpoint

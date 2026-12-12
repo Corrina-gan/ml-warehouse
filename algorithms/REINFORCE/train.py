@@ -70,6 +70,8 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
     started = time.perf_counter()
 
     try:
+        # Training loop: collect finished episodes, then one REINFORCE update.
+        # The budget starts at total_env_steps, normally 100,000.
         while steps < budget:
             # REINFORCE learns from whole episodes, so collect complete ones.
             steps_before = steps
@@ -105,16 +107,23 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
                 training_rows.append(row)
                 _print_update(row, budget)
 
+            # Periodic greedy evaluation. The score counts warehouse deliveries,
+            # not the shaped reward used for the update.
             if settings.eval_every_steps > 0 and steps >= next_eval and eval_episodes > 0:
                 score = _evaluate(agent, eval_episodes, eval_seeds)
                 last_eval_step = steps
                 eval_rows.append(_eval_row(steps, score))
                 print(format_score(score), flush=True)
+                # Optional extension to 200,000 steps when the delivery mean at
+                # 100,000 is still above the previous check. comparison_score
+                # keeps that 100,000-step result.
                 budget, decision = extension_decision(budget, steps, eval_rows, settings.total_env_steps)
                 if decision is not None and extension_note is None:
                     comparison_score = score
                     extension_note = decision
                     if decision["extended"]:
+                        # Save the 100,000-step comparison checkpoint on its own.
+                        # The extended run is stored later and must not replace this file.
                         agent.save(directory / "reinforce.pt")
                         print(
                             f"saved the {settings.total_env_steps}-step comparison policy",
@@ -129,6 +138,7 @@ def train_seed(run_seed, settings, eval_episodes, output_dir, eval_seeds=None, d
     elapsed = time.perf_counter() - started
 
     extended = bool(extension_note and extension_note["extended"])
+    # Separate file for the extended policy, so the 100,000-step checkpoint stays intact.
     if extended:
         agent.save(directory / "reinforce_extended.pt")
         print(f"saved the {steps}-step policy", flush=True)
@@ -235,6 +245,7 @@ def _eval_row(steps, score):
 
 
 def _write_final_score(directory, score, summary_name="final_summary.csv", episodes_name="final_episodes.csv"):
+    """Write one greedy evaluation as a metric table and one row per episode."""
     summary_path = directory / summary_name
     episodes_path = directory / episodes_name
     with summary_path.open("w", newline="", encoding="utf-8") as handle:
@@ -285,6 +296,7 @@ def _write_protocol(
     extended=False,
     extended_return=None,
 ):
+    """Write protocol.json: how this seed was trained and which score to compare."""
     protocol = {
         "algorithm": "REINFORCE",
         "mode": settings.mode,
@@ -377,6 +389,7 @@ def _write_csv(path, rows):
 
 
 def _write_comparison(path, scores):
+    """Write comparison.csv with one greedy score per seed."""
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(
@@ -403,6 +416,10 @@ def _write_comparison(path, scores):
 
 
 def main(argv=None):
+    """Train the shared seeds and write comparison.csv from their greedy scores.
+
+    The default is on-policy REINFORCE. --mode off-policy adds self-imitation replay.
+    """
     parser = argparse.ArgumentParser(description="Train REINFORCE on the shared warehouse.")
     parser.add_argument("--seed", type=int, default=None, help="One run id from SEEDS. Omit to run every seed.")
     parser.add_argument(

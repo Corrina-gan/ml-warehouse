@@ -127,6 +127,7 @@ def run_bootstrap(episodes=EPISODES, output=OUTPUT):
 
 
 def load_report(output=OUTPUT):
+    """Read bootstrap.json, or return None when that report has not been written."""
     path = Path(output) / "bootstrap.json"
     if not path.is_file():
         return None

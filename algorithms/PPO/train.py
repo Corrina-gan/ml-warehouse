@@ -81,11 +81,13 @@ def train_seed(
     validation_seeds = _validation_seeds() if entropy_decay == "validation" else ()
 
     try:
+        # Training loop: one rollout, then one PPO update, until the step budget.
         while steps < budget:
             remaining = budget - steps
             probabilities = []
 
             def choose(observations, _agent=agent, _probabilities=probabilities):
+                """Sample one action per robot and record the distribution for the debug trace."""
                 _probabilities.append(_agent.action_probabilities(observations))
                 return _agent.choose_actions(observations)
 
@@ -113,6 +115,7 @@ def train_seed(
             training_rows.append(row)
             _print_update(row, budget)
 
+            # Periodic greedy evaluation on the held-out seeds.
             if _due(steps, settings.eval_every_steps) and eval_episodes > 0:
                 score = _evaluate(agent, eval_episodes, eval_seeds)
                 last_eval_step = steps
@@ -131,6 +134,9 @@ def train_seed(
                     validation_rows.append(
                         _eval_row(steps, triggered["score"]) | {"entropy_decaying": decay_start is not None}
                     )
+                # Optional extension to 200,000 steps when the 100,000-step
+                # delivery mean is still rising. Experiment runs skip this.
+                # The comparison score stays the 100,000-step score.
                 if not allow_extension:
                     continue
                 budget, decision = extension_decision(budget, steps, eval_rows, settings.total_env_steps)
@@ -138,6 +144,8 @@ def train_seed(
                     comparison_score = score
                     extension_note = decision
                     if decision["extended"]:
+                        # Save the 100,000-step comparison checkpoint on its own.
+                        # The extended run is stored later and must not replace this file.
                         agent.save(directory / "ppo.pt")
                         print(
                             f"saved the {settings.total_env_steps}-step comparison policy",
@@ -150,6 +158,7 @@ def train_seed(
     elapsed = time.perf_counter() - started
 
     extended = bool(extension_note and extension_note["extended"])
+    # Separate file for the extended policy, so the 100,000-step checkpoint stays intact.
     if extended:
         agent.save(directory / "ppo_extended.pt")
         print(f"saved the {steps}-step policy", flush=True)
@@ -295,6 +304,7 @@ def _eval_row(steps, score):
 
 
 def _write_final_score(directory, score, summary_name="final_summary.csv", episodes_name="final_episodes.csv"):
+    """Write one greedy evaluation as a metric table and one row per episode."""
     summary_path = directory / summary_name
     episodes_path = directory / episodes_name
     with summary_path.open("w", newline="", encoding="utf-8") as handle:
@@ -346,6 +356,7 @@ def _write_protocol(
     extended_return=None,
     entropy_decay="linear",
 ):
+    """Write protocol.json: how this seed was trained and which score to compare."""
     protocol = {
         "algorithm": "PPO",
         "run_seed": run_seed,
@@ -439,6 +450,7 @@ def _write_csv(path, rows):
 
 
 def _write_comparison(path, scores):
+    """Write comparison.csv with one greedy score per seed."""
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(
@@ -465,6 +477,10 @@ def _write_comparison(path, scores):
 
 
 def main(argv=None):
+    """Train the shared seeds and write comparison.csv from their greedy scores.
+
+    --experiment runs a variant and does not extend the budget to 200,000 steps.
+    """
     parser = argparse.ArgumentParser(description="Train PPO on the shared warehouse.")
     parser.add_argument("--seed", type=int, default=None, help="One run id from SEEDS. Omit to run every seed.")
     parser.add_argument(

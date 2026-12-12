@@ -38,7 +38,11 @@ from shared.action_mask import legal_action_ids
 
 
 def q_learning_target(reward, next_max_q, gamma, terminal):
-    """Scalar TD target. A terminal step drops the next-state term."""
+    """Scalar TD target. A terminal step drops the next-state term.
+
+    A continuing step returns reward + gamma * next_max_q. next_max_q is
+    the best legal action in the next state, not the behaviour action.
+    """
     reward = float(reward)
     if terminal:
         return reward
@@ -49,6 +53,12 @@ class QLearningAgent:
     """Shared Q-table, epsilon-greedy behaviour, and greedy evaluation."""
 
     def __init__(self, settings=None, seed=0):
+        """One shared Q-table and the RNG that draws behaviour actions.
+
+        Both robots write that table, and each backup uses the robot's own
+        learning reward. seed affects only the action draws. Epsilon starts
+        at the schedule's value for episode 0, before any episode has ended.
+        """
         if not PARAM_SHARING:
             raise ValueError("this Q-learning agent uses one shared table for both robots")
         if LEARNING_SIGNAL != "individual":
@@ -139,12 +149,22 @@ class QLearningAgent:
         return self
 
     def _epsilon_greedy(self, state, observation, rows, cols, mask_toggle):
+        """Behaviour action for one robot. The TD target does not reuse this draw."""
         legal = legal_action_ids(observation, rows, cols, mask_toggle)
+        # Probability epsilon: ignore Q and sample a legal action uniformly.
+        # Otherwise act greedy. Q-learning still bootstraps from the max, not from this draw.
         if float(self.rng.random()) < self.epsilon:
             return int(self.rng.choice(legal))
         return self.q.greedy_action(state, self.rng, deterministic=False, legal=legal)
 
     def _backup_each(self, observations, actions, reward, terminal, next_observations):
+        """Off-policy backup for every robot. Returns each robot's TD error.
+
+        On a continuing step the target is r + gamma * max over legal Q(s', ·).
+        SARSA would read Q(s', a') for the action its behaviour policy
+        selected. This backup uses the max instead. A true terminal targets
+        r alone. r is that robot's learning reward, not the logged team sum.
+        """
         if len(observations) != N_AGENTS or len(actions) != N_AGENTS:
             raise ValueError(f"expected {N_AGENTS} observations and actions")
         errors = []

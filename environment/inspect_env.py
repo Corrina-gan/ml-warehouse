@@ -1,3 +1,9 @@
+"""Print the spaces and one sample from the installed rware-tiny-2ag-v2 warehouse.
+
+Run from the project root:
+
+    python -m environment.inspect_env
+"""
 
 import gymnasium as gym
 import rware

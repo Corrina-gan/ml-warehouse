@@ -75,6 +75,7 @@ def _tuning(folder):
 
 
 def _table(frame, highlight=None):
+    """Table of saved tuning numbers from results/tuning, with the selected row highlighted."""
     display = frame
     if highlight is not None:
         display = frame.style.apply(
@@ -112,6 +113,10 @@ def _trial_table(frame, labels):
 
 
 def _trial_chart(frame, settings_labels, algorithm_key):
+    """Validation reward for each saved trial in results/tuning.
+
+    Clicking a bar returns that trial number so its settings can be shown.
+    """
     required = ["trial", "team_return_mean"]
     if not set(required).issubset(frame):
         st.info("Trial numbers and validation rewards are needed to draw the chart.")
@@ -187,6 +192,7 @@ def _command(item, stage, folder):
 
 
 def _trials(report, folder):
+    """Validation comparison of saved trials in results/tuning: reward, settings, and seed scores."""
     st.markdown("**Compare training settings**")
     st.caption(
         "A trial is one combination of training settings, such as a learning rate and discount factor. "
@@ -299,6 +305,7 @@ def _trials(report, folder):
 
 
 def _final_evaluation(report, folder):
+    """Held-out test scores from each algorithm's final.json in results/tuning."""
     st.subheader("Test the selected settings on separate episodes")
     st.caption(
         f"The final test replays the selected checkpoints on {len(FINAL_EVAL_SEEDS)} separate episodes. "

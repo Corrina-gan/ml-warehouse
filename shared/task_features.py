@@ -103,6 +103,13 @@ def assign_requests(positions, carrying, shelves):
 
 
 def _features(warehouse, owned_shelves=None):
+    """Seven task numbers per robot for the current carrying state.
+
+    Carrying a requested shelf points at the nearest goal. An empty robot
+    points at its assigned shelf, or at owned_shelves when that list is passed.
+    Carrying any other shelf points at a free storage cell. The last two
+    numbers are the first open step toward that same target.
+    """
     from shared.learning_reward import first_open_step
 
     queue = list(warehouse.request_queue)

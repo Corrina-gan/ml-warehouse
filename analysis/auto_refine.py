@@ -145,6 +145,7 @@ def load_reports(output=OUTPUT):
 
 
 def _train_round(spec, trials, trial, steps, seeds, directory, run_seed):
+    """Train one setting for this round and score it on the validation seeds."""
     tuned = _settings_ready(trials[trial])
     stored = {key: list(value) if isinstance(value, tuple) else value for key, value in tuned.items()}
     settings = replace(spec["settings"](), total_env_steps=int(steps), eval_every_steps=0, **tuned)
@@ -223,6 +224,7 @@ def _remark(name, history, best, stop, steps):
 
 
 def main():
+    """Run the capped train, score, and adjust loop for one algorithm."""
     parser = argparse.ArgumentParser(description="Bounded train, evaluate, and adjust loop.")
     parser.add_argument("--algorithm", default="qlearning", choices=tuple(SEARCH))
     parser.add_argument("--steps", type=int, default=DEFAULT_STEPS)

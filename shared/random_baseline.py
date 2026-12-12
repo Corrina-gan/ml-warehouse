@@ -98,6 +98,7 @@ def save_baseline(score):
 
 
 def main():
+    """Check the warehouse contract, score uniform random actions, and save that floor."""
     check_contract()
     score = evaluate(random_actions)
     paths = save_baseline(score)

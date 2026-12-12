@@ -1141,6 +1141,7 @@ def _carried_shelf_blocks(warehouse, agent, target, agent_layer, shelf_layer):
 
 
 def _count_actions(blocked, actions, before, after, targets, shelf_block):
+    """Classify each action as a no-op, a turn, a move, a blocked step, or a toggle."""
     for index, action in enumerate(actions):
         previous = before[index]
         current = after[index]
@@ -1181,6 +1182,7 @@ def _count_actions(blocked, actions, before, after, targets, shelf_block):
 
 
 def _count_toggle(blocked, previous, current):
+    """Count a toggle as a pickup, a drop, an empty miss, or a load kept on the highway."""
     if (previous["x"], previous["y"]) != (current["x"], current["y"]):
         blocked["toggle_other"] += 1
         return
@@ -1203,6 +1205,7 @@ def _turned(direction_name, quarter_turns):
 
 
 def _record_step(env, actions, label, examples):
+    """Step once and store the robots' positions before and after that step."""
     warehouse = env.unwrapped
     before = [_robot_record(agent, warehouse) for agent in warehouse.agents]
     _observation, rewards, terminated, truncated, info = env.step(actions)
@@ -1542,6 +1545,7 @@ def _sensor_ids(warehouse, agent, shelf_layer):
 
 
 def _plot_layout(inspection, sample, path):
+    """Save the opening warehouse layout for the sample seed."""
     image = draw_frame(
         sample["highways"],
         sample["goals"],
@@ -1559,6 +1563,7 @@ def _plot_layout(inspection, sample, path):
 
 
 def _plot_paths(sample, path):
+    """Save both robots' random-policy paths drawn on that layout."""
     image = draw_frame(sample["highways"], sample["goals"], sample["snapshots"][0])
     figure, axis = plt.subplots(figsize=(8.2, 7.2))
     columns, rows = sample["grid_columns"], sample["grid_rows"]
@@ -1788,6 +1793,7 @@ def _json_ready(value):
 
 
 def write_json(path, payload):
+    """Write JSON, converting NumPy values to plain Python first."""
     path.write_text(json.dumps(_json_ready(payload), indent=2), encoding="utf-8")
 
 

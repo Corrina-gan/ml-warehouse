@@ -38,6 +38,7 @@ def _rank_policies(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _inject_custom_css() -> None:
+    """Page-local styles. Does not change numbers."""
     st.html("""
         <style>
         .st-key-held_out_summary {
@@ -133,6 +134,10 @@ def _inject_custom_css() -> None:
 
 
 def _leaderboard(frame: pd.DataFrame) -> str:
+    """HTML table of validation rank, trial, training seed, team reward, and each robot's reward.
+
+    Each row is one algorithm's best tuned checkpoint from results/tuning.
+    """
     lower = min(0.0, float(frame["Total reward"].min()))
     upper = max(1.0, float(frame["Total reward"].max()))
     rows = []
@@ -167,6 +172,11 @@ def _leaderboard(frame: pd.DataFrame) -> str:
 
 
 def _show_ranking(frame: pd.DataFrame, episode_count: int) -> None:
+    """Validation comparison of total reward and each robot's reward.
+
+    Each algorithm contributes the training seed with the highest validation
+    return inside its selected trial in results/tuning.
+    """
     leaders = frame.loc[frame["Rank"].eq(1), "Algorithm"].tolist()
     winner = frame.iloc[0]
     margin = (
@@ -282,6 +292,11 @@ def _show_ranking(frame: pd.DataFrame, episode_count: int) -> None:
 
 
 def _show_held_out_ranking(runs) -> None:
+    """Held-out test ranking for the selected tuning trials.
+
+    Mean team return is read from each trial's final.json in results/tuning.
+    That score is the mean on the shared test episodes across the trial's training seeds.
+    """
     st.header("Final held-out test")
     st.caption(
         f"Mean team return per episode across {len(EVAL_SEEDS)} shared test episodes "
@@ -338,6 +353,7 @@ def _show_held_out_ranking(runs) -> None:
 
 
 def _page() -> None:
+    """Held-out test ranking, then the validation comparison of the tuned policies in results/tuning."""
     _inject_custom_css()
     report = build_report()
     runs = [item for item in report["algorithms"] if item["status"] == "official"]

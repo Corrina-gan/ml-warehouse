@@ -31,6 +31,7 @@ class Actor(nn.Module):
     """Hidden layers of shape HIDDEN, then a categorical policy head."""
 
     def __init__(self, hidden=HIDDEN, forward_bias=0.0):
+        """Build the actor. forward() returns logits over the six warehouse actions."""
         super().__init__()
         blocks = []
         in_features = INPUT_DIM

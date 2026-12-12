@@ -7,6 +7,8 @@ from rware.warehouse import Action
 
 
 class FlattenAgents(gym.Wrapper):
+    """Flatten per-robot observations into one vector and accept one joint action."""
+
     def __init__(self, env):
         super().__init__(env)
         sa_action_space = [len(Action), *env.msg_bits * (2,)]
@@ -49,6 +51,8 @@ class FlattenAgents(gym.Wrapper):
 
 
 class DictAgents(gym.Wrapper):
+    """Expose observations, actions, rewards, and done flags as agent-id dictionaries."""
+
     def reset(self, **kwargs):
         observation = super().reset(**kwargs)
         digits = int(math.log10(self.unwrapped.n_agents)) + 1

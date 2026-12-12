@@ -50,11 +50,18 @@ class ProgressSteer:
         return tuple(corrected)
 
     def _clear(self, index):
+        """Forget this robot's detour when it is held on no-op."""
         self._detour[index] = None
         self._last[index] = None
         self._pos[index] = None
 
     def _one(self, index, observation, blocked, action):
+        """Finish a remembered detour, or replace a stall with a turn or a forward.
+
+        While the detour is active and forward is still blocked, the same turn
+        is repeated. Two waits, two toggles, or two turns on one cell, and a
+        forward that never left the cell, count as a stall.
+        """
         position = (int(observation[0]), int(observation[1]))
         same_cell = self._pos[index] == position
         if self._detour[index] is not None:
@@ -87,6 +94,7 @@ class ProgressSteer:
         return chosen
 
     def _unstick(self, index, direction, dx, dy, blocked, failed_forward):
+        """Turn aside when forward is blocked or failed. Any other stall steps forward."""
         if failed_forward or blocked:
             turn = _detour_turn(direction, dx, dy)
             self._detour[index] = turn
@@ -110,10 +118,16 @@ class RemainingShelfGuide:
         self._job = [None] * N_AGENTS
 
     def reset(self):
+        """Forget every robot's detour and current job."""
         self._detour = [None] * N_AGENTS
         self._job = [None] * N_AGENTS
 
     def apply(self, observations, actions, warehouse=None):
+        """Replace each action with the next step of that robot's pickup, delivery, or return.
+
+        A vector that does not yet carry the task features is left unchanged.
+        Starting a new job forgets the previous detour.
+        """
         observations = tuple(observations)
         actions = [int(action) for action in actions]
         if len(observations) != len(actions):
@@ -136,6 +150,11 @@ class RemainingShelfGuide:
         return tuple(actions)
 
     def _fetch(self, index, observation, blocked, job, warehouse):
+        """Toggle on arrival, wait on a goal, or take one step toward the job.
+
+        A blocked step toward the target turns aside, and that turn is kept
+        until the next cell is open.
+        """
         if job == "pickup" and _on_requested_shelf(observation):
             self._detour[index] = None
             return TOGGLE_LOAD
@@ -225,6 +244,7 @@ def _route(warehouse, index, targets):
     carrying = agent.carrying_shelf is not None
 
     def open_cell(cell, source):
+        """False off the map or on the other robot. A standing shelf is closed except one pickup step."""
         x, y = cell
         if not (0 <= y < rows and 0 <= x < cols):
             return False
@@ -317,6 +337,7 @@ def _best_direction(dx, dy):
     best = _CLOCKWISE[0]
     for direction in _CLOCKWISE:
         step_x, step_y = _FACING[direction]
+        # Alignment of this facing with the offset. The largest score is the closest turn.
         score = step_x * dx + step_y * dy
         if best_score is None or score > best_score:
             best_score = score
@@ -396,6 +417,7 @@ class StuckRecovery:
         self._aside.extend([None] * extra)
 
     def correct(self, observations, actions, warehouse):
+        """One action per robot: the policy, a path step after a stall, or a wait when idle."""
         actions = [int(action) for action in actions]
         if not observations:
             return tuple(actions)
@@ -430,6 +452,7 @@ class StuckRecovery:
         return tuple(actions)
 
     def _release(self, index):
+        """Drop path guidance and the pace memory for this robot."""
         self._guiding[index] = False
         self._job[index] = None
         self._flat[index] = 0
@@ -457,6 +480,7 @@ class StuckRecovery:
         return (here[0] + step_x, here[1] + step_y) == came_from
 
     def _stuck(self, index, obs, action, job, warehouse):
+        """True on a useless action, a loop, a blocked forward, a pace, or six steps with no progress."""
         if self._useless(index, obs, action, job, warehouse):
             return True
         if self._looping(index, obs, action, warehouse):
@@ -492,6 +516,7 @@ class StuckRecovery:
         return max(columns) - min(columns) <= 1 and max(rows) - min(rows) <= 1
 
     def _bouncing(self, index):
+        """True when the last four cells alternate between two positions."""
         recent = self._trail[index][-4:]
         return (
             len(recent) == 4
@@ -551,6 +576,7 @@ class StuckRecovery:
         return step
 
     def _useless(self, index, obs, action, job, warehouse):
+        """A wait that is not already on the goal, or a toggle that cannot pick up or put down."""
         if action == NOOP:
             return not (job == "deliver" and _goal_offset(obs) is None)
         if action != TOGGLE_LOAD:
@@ -562,10 +588,15 @@ class StuckRecovery:
         return True
 
     def _remember(self, index, obs, action, warehouse):
+        """Record the cell, action, and target distance so the next call can see a stall.
+
+        flat grows while the distance does not fall. The trail keeps six cells.
+        """
         agent = warehouse.agents[index]
         pos = (int(agent.x), int(agent.y))
         offset = _target_offset(obs)
         dist = None if offset is None else abs(offset[0]) + abs(offset[1])
+        # Distance is in cells. A closer step drops it by about one, so 0.5 ignores float noise.
         if self._dist[index] is not None and dist is not None and dist < self._dist[index] - 0.5:
             self._flat[index] = 0
         elif self._dist[index] is not None:

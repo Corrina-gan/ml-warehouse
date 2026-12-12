@@ -40,6 +40,7 @@ class FeedforwardPolicy(nn.Module):
     """Tanh hidden layers of shape HIDDEN, then a categorical policy head."""
 
     def __init__(self, hidden=HIDDEN, forward_bias=0.0):
+        """Build the policy network. It outputs action logits for the six warehouse actions."""
         super().__init__()
         blocks = []
         in_features = INPUT_DIM
@@ -68,6 +69,7 @@ class RecurrentPolicy(nn.Module):
     """A tanh layer, then a GRU, then a categorical policy head."""
 
     def __init__(self, hidden=HIDDEN, forward_bias=0.0):
+        """Build the recurrent policy. forward() returns action logits and the next GRU memory."""
         super().__init__()
         widths = _hidden_widths(hidden)
         if len(widths) != 2:
@@ -108,6 +110,7 @@ class Baseline(nn.Module):
     """Hidden layers of shape HIDDEN, then a scalar value head."""
 
     def __init__(self, hidden=HIDDEN):
+        """Build V(s). It is trained only to reduce variance, not to choose actions."""
         super().__init__()
         blocks = []
         in_features = INPUT_DIM

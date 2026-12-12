@@ -105,6 +105,7 @@ def run_conditions(stage="all", steps=RETRAIN_STEPS, output=OUTPUT):
 
 
 def load_report(output=OUTPUT):
+    """Read summary.json, or return None when the layout report has not been written."""
     path = Path(output) / "summary.json"
     if not path.is_file():
         return None
@@ -141,6 +142,7 @@ def describe(env_id):
 
 
 def _layout_remarks(layouts):
+    """One sentence per layout: robots, grid, shelves, queue, and observation length."""
     notes = []
     for layout in layouts:
         if not layout.get("registered"):
@@ -224,6 +226,12 @@ def _transfer_one(spec, layout):
 
 
 def _retrain_all(layouts, steps, output):
+    """Retrain on each larger layout. This pass does not reuse the tiny weights.
+
+    Retrain starts a new table with the tuned settings. Transfer, run
+    separately, keeps the tiny-warehouse weights and asks them for actions
+    on the new layout.
+    """
     rows = []
     targets = [layout for layout in layouts if layout["env_id"] != ENV_ID and layout.get("registered")]
     for layout in targets:
@@ -317,6 +325,7 @@ def _retrain_one(spec, layout, steps, output):
 
 
 def _train_table(env_id, key, agent, steps):
+    """Train the new table on this layout. It does not load the tiny-warehouse weights."""
     env = gym.make(env_id)
     trained = 0
     training_deliveries = 0
@@ -409,9 +418,11 @@ class TransferPlayer:
         self.memory = None
 
     def reset(self):
+        """Drop the network memory so the next episode starts fresh."""
         self.memory = None
 
     def __call__(self, warehouse, observations, greedy=True):
+        """Return one action per robot from the tiny-warehouse policy."""
         attached = attach_task(warehouse, observations)
         if self.key in TABULAR:
             same_grid = self.rows == GRID_ROWS and self.cols == GRID_COLS
@@ -435,6 +446,7 @@ class TransferPlayer:
         return self._reinforce_actions(array, blocked, blocked_back, greedy=greedy)
 
     def _reinforce_actions(self, array, blocked, blocked_back, greedy=True):
+        """REINFORCE actions for the robots on this layout. Memory lasts for one episode."""
         if self.memory is not None and self.memory.shape[1] != array.shape[0]:
             self.memory = None
         scaled = self.agent._scaled(array)
@@ -463,6 +475,7 @@ def _with_identity(attached):
 
 
 def _ppo_actions(agent, array, blocked, blocked_back, mask_toggle=True, greedy=True):
+    """PPO actions on this layout. The wall mask follows the grid being stepped on."""
     tensor = torch.as_tensor(np.ascontiguousarray(array), dtype=torch.float32, device=agent.device)
     features = agent._scale_destination(tensor)
     with torch.no_grad():
@@ -479,6 +492,7 @@ def _ppo_actions(agent, array, blocked, blocked_back, mask_toggle=True, greedy=T
 
 
 def _play(env_id, player, seeds):
+    """Play the given seeds and return mean deliveries, return, and success."""
     env = gym.make(env_id)
     deliveries = []
     returns = []
@@ -518,6 +532,7 @@ def _play(env_id, player, seeds):
 
 
 def main():
+    """Inspect the other layouts, then transfer the tiny weights, retrain the tables, or both."""
     parser = argparse.ArgumentParser(description="Transfer and retrain on the other warehouses.")
     parser.add_argument("--stage", choices=("all", "inspect", "transfer", "retrain"), default="all")
     parser.add_argument("--steps", type=int, default=RETRAIN_STEPS)

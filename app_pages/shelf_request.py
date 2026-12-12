@@ -316,6 +316,11 @@ def _request_form(catalog):
 
 
 def _submit_plan(active):
+    """Check the shelf IDs for each active robot and store them for playback.
+
+    Playback then uses the saved policy: the best tuned checkpoint when
+    results/tuning has one, otherwise the default in results/official.
+    """
     chosen = tuple(
         tuple(_choice_list(index)) if enabled else ()
         for index, enabled in enumerate(active, start=1)
@@ -352,6 +357,11 @@ def _record_request_replay(assignments, seed, algorithm, weights_path, weights_m
 
 
 def _outcome(episode, episode_seed, policy_note=None):
+    """Deliveries, steps, and warehouse reward for this replay of the saved policy.
+
+    The policy is the best tuned checkpoint in results/tuning when that
+    search is saved, and otherwise the default run in results/official.
+    """
     assignments = episode.get("assignments")
     if assignments is None:
         frames = episode["frames"]
@@ -477,6 +487,7 @@ def _paused(episode):
 
 
 def _arena(arena, episode):
+    """Playback controls and the delivery grid for this shelf request or random episode."""
     length = len(episode["frames"]) - 1
     st.session_state["shelf_step"] = min(int(st.session_state["shelf_step"]), length)
     playing = st.session_state["shelf_playing"]
@@ -550,6 +561,7 @@ def _play_random(picker, arena):
 
 
 def _draw(episode, steps=0, seconds=0.0):
+    """Current frame of the delivery grid for chosen shelf IDs or the warehouse's random requests."""
     length = len(episode["frames"]) - 1
     st.slider("Replay step", min_value=0, max_value=max(length, 1), key="shelf_step")
     step = min(int(st.session_state["shelf_step"]), length)

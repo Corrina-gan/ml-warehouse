@@ -63,6 +63,7 @@ class VotingPolicy:
 
 
     def act_greedy(self, observations):
+        """Majority action of the saved greedy policies. A tie takes the lowest action id."""
         votes = [agent.act_greedy(observations) for agent in self.agents]
         chosen = []
         for robot in range(N_AGENTS):
@@ -140,6 +141,7 @@ def _member_path(results, run_seed, folder, filename):
 
 
 def _load(folder, path):
+    """Load one saved greedy policy so it can cast a vote."""
     if folder.endswith("qlearning"):
         agent = QLearningAgent()
         agent.load(path)
@@ -182,6 +184,7 @@ def vote_seed(run_seed, results, episodes=EVAL_EPISODES):
 
 
 def write_results(scores, output):
+    """Write the per-seed scores of the vote across the saved greedy policies."""
     output.mkdir(parents=True, exist_ok=True)
     comparison = output / "comparison.csv"
     with comparison.open("w", newline="", encoding="utf-8") as handle:
@@ -262,6 +265,7 @@ def write_results(scores, output):
 
 
 def main(argv=None):
+    """Score the majority vote of the saved greedy policies on the evaluation seeds."""
     parser = argparse.ArgumentParser(description="Evaluate the greedy majority vote.")
     parser.add_argument("--seed", type=int, default=None, help="One run id from SEEDS. Omit to vote every seed.")
     parser.add_argument("--episodes", type=int, default=EVAL_EPISODES)

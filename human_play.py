@@ -23,6 +23,7 @@ from rware.warehouse import Action
 
 
 def parse_args():
+    """Read the warehouse id, the episode length, and whether to print each step."""
     parser = ArgumentParser()
     parser.add_argument(
         "--env",
@@ -53,6 +54,7 @@ class InteractiveRWAREEnv:
         max_steps,
         display_info: bool = True,
     ):
+        """Open the warehouse window and start the keyboard loop."""
         self.env = gym.make(env, render_mode="human", max_steps=max_steps)
         self.n_agents = self.env.unwrapped.n_agents
         self.running = True
@@ -113,6 +115,7 @@ class InteractiveRWAREEnv:
         return index
 
     def _key_press(self, k, mod):
+        """Store the next action for the selected robot, or reset, show help, or exit."""
         from pyglet.window import key
 
         if k == key.LEFT:
@@ -150,6 +153,7 @@ class InteractiveRWAREEnv:
             warnings.warn(f"Key {k} not recognized")
 
     def _cycle(self):
+        """Step the selected robot until the window closes, and reset when the episode ends."""
         while self.running:
             if self.reset:
                 if self.display_info:

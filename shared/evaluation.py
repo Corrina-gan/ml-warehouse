@@ -20,6 +20,7 @@ from shared.training_utils import run_episode
 
 
 def _seed_text(seeds):
+    """A single seed, a closed range, or a comma-separated list for the score line."""
     if list(seeds) == list(range(seeds[0], seeds[0] + len(seeds))):
         if len(seeds) == 1:
             return str(seeds[0])
@@ -68,6 +69,11 @@ def evaluate(choose_actions, episodes=EVAL_EPISODES, seeds=None, on_episode_star
         for seed in seeds:
 
             def start(observations, episode_seed=seed, follow=on_episode_start):
+                """Seed this episode's action RNGs, then run the optional hook.
+
+                The seed and hook are default arguments so each loop iteration
+                keeps its own values when the episode actually starts.
+                """
                 seed_action_rng(episode_seed)
                 if follow is not None:
                     follow(observations)

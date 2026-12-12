@@ -52,6 +52,11 @@ def _matches(report, source):
 
 
 def _show_robots(robots):
+    """Average deliveries per robot from the saved behaviour report.
+
+    That report can be built from the default checkpoints in results/official
+    or the tuned checkpoints in results/tuning.
+    """
     st.subheader("Compare the robots")
     st.caption("Average shelves delivered per evaluation episode.")
     if not robots:
@@ -78,6 +83,11 @@ def _show_robots(robots):
 
 
 def _show_regions(records):
+    """Delivery rate by warehouse region for the official or tuned behaviour report.
+
+    The underlying checkpoints are the defaults in results/official or the
+    tuned runs in results/tuning.
+    """
     st.subheader("Compare warehouse regions")
     st.caption(
         "Rates are calculated as deliveries divided by requests. "
@@ -118,6 +128,10 @@ def _show_regions(records):
 
 
 def _show_region_bars(rated, lowest):
+    """Regional delivery-rate bars for the official or tuned behaviour report.
+
+    The checkpoints behind the report are results/official or results/tuning.
+    """
     scale = max(1.0, float(rated["rate"].max()))
     rows = []
     for region in rated.itertuples(index=False):
@@ -186,6 +200,11 @@ def _show_region_bars(rated, lowest):
 
 
 def _show_delivery_gap(report):
+    """Undelivered share of requests by region, across algorithms in the behaviour report.
+
+    The report uses either the default checkpoints in results/official or
+    the tuned checkpoints in results/tuning.
+    """
     rows = []
     for algorithm in report["algorithms"]:
         for region in algorithm["regions"]:
@@ -226,6 +245,12 @@ def _show_delivery_gap(report):
 
 
 def _show_delivery_balance(report):
+    """Deliveries by robot, region, and shelf for one algorithm, plus pickup failures.
+
+    The page can show either the default checkpoints in results/official or
+    the tuned checkpoints in results/tuning. A failed pickup is an empty-robot
+    load action that does not pick anything up.
+    """
     choice = st.selectbox(
         "Choose an algorithm to inspect",
         [row["algorithm"] for row in report["algorithms"]],

@@ -1,3 +1,10 @@
+"""Register robotic-warehouse Gymnasium environments.
+
+Ids such as ``rware-tiny-2ag-v2`` are built from warehouse size, robot count,
+and difficulty. The request queue size is the robot count times the difficulty
+factor: 2 for easy, 1 for the default, and 0.5 for hard.
+"""
+
 import itertools
 
 from gymnasium import register
@@ -40,6 +47,7 @@ for size, diff, agents in _perms:
 
 
 def image_registration():
+    """Register image and image-dict ids, including non-directional variants."""
     _observation_type = {
         "": ObservationType.FLATTENED,
         "-img": ObservationType.IMAGE,
@@ -81,6 +89,7 @@ def image_registration():
 
 
 def full_registration():
+    """Register ids that also vary sensor range, column height, grid shape, and reward type."""
     _observation_type = {"": ObservationType.FLATTENED, "-img": ObservationType.IMAGE}
     _sensor_ranges = {f"-{sight}s": sight for sight in range(2, 6)}
     _sensor_ranges[""] = 1

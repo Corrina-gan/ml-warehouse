@@ -131,6 +131,7 @@ def play_shelf_plan(choose, plan, seed):
 
 
 def _assigned_action(agent, observation, action, cells):
+    """No-op when an empty robot has no shelf left, or toggles while off its shelf."""
     if agent.carrying_shelf is None:
         if not cells or (action == TOGGLE_LOAD and not observation[REQUESTED_HERE_INDEX]):
             return NOOP
@@ -173,6 +174,7 @@ def _back_in_storage(warehouse, delivered):
 
 
 def _restore_queue(warehouse, requested, delivered):
+    """Put the unfinished assigned shelves back, dropping the env's random replacement."""
     warehouse.request_queue = [shelf for shelf in requested if int(shelf.id) not in delivered]
 
 
@@ -243,6 +245,7 @@ def play_chosen_shelf(choose, shelf_text, seed):
             team = float(sum(rewards))
             team_reward += team
             steps = step_index
+            # The warehouse pays 1 only when a requested shelf reaches a goal.
             if team > 0.0:
                 delivered = True
                 warehouse.request_queue.clear()
@@ -263,6 +266,11 @@ def play_chosen_shelf(choose, shelf_text, seed):
 
 
 def _snapshot(warehouse, actions, target_id, rewards=None):
+    """One playback frame: robot poses, shelf highlights, and this step's actions.
+
+    target_id is one shelf id, or a dict of id to code for a multi-shelf plan.
+    The opening frame passes no actions and no rewards.
+    """
     requested = set(warehouse.request_queue)
     codes = target_id if isinstance(target_id, dict) else {}
     one_id = None if isinstance(target_id, dict) else int(target_id)

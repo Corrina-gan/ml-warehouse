@@ -27,6 +27,7 @@ OUTCOME_LABELS = {
 
 
 def load_csv(name: str) -> pd.DataFrame:
+    """One saved table from results/eda, cached until that file changes."""
     path = RESULTS / name
     return _read_csv(name, path.stat().st_mtime_ns)
 
@@ -38,12 +39,14 @@ def _read_csv(name: str, mtime_ns: int) -> pd.DataFrame:
 
 
 def results_ready() -> bool:
+    """True when results/eda has statistical_summary.csv and random_baseline.csv."""
     return (RESULTS / "statistical_summary.csv").exists() and (
         RESULTS / "random_baseline.csv"
     ).exists()
 
 
 def summary() -> dict[str, float | str]:
+    """Random-policy metrics from results/eda/statistical_summary.csv."""
     frame = load_csv("statistical_summary.csv")
     values: dict[str, float | str] = {}
     for row in frame.itertuples(index=False):
@@ -56,6 +59,10 @@ def summary() -> dict[str, float | str]:
 
 
 def action_outcomes() -> pd.DataFrame:
+    """Action-outcome counts from results/eda/blocked_movement_summary.csv.
+
+    Rows are limited to the outcomes this page charts, with a short label added.
+    """
     frame = load_csv("blocked_movement_summary.csv")
     frame = frame[frame["outcome"].isin(OUTCOME_LABELS)].copy()
     frame["label"] = frame["outcome"].map(OUTCOME_LABELS)

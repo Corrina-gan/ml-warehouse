@@ -1,3 +1,8 @@
+"""Random-policy baseline: what each action does, and how often each outcome occurred.
+
+The summary and the outcome chart read saved tables in results/eda. This page
+does not re-run those episodes.
+"""
 import altair as alt
 import streamlit as st
 

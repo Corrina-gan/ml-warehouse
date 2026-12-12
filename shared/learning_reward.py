@@ -122,6 +122,7 @@ class ProgressRecord:
         self.assigned = None
 
     def reset(self):
+        """Clear every robot's distances, detour debt, and pace memory."""
         for index in range(len(self.approach)):
             self.forget_approach(index)
             self.forget_carry(index)
@@ -132,14 +133,17 @@ class ProgressRecord:
         self.assigned = None
 
     def forget_approach(self, index):
+        """Clear this robot's shelf distance and the detour length it was not charged."""
         self.approach[index] = None
         self.approach_debt[index] = 0.0
 
     def forget_carry(self, index):
+        """Clear this robot's goal distance and the detour length it was not charged."""
         self.carry[index] = None
         self.carry_debt[index] = 0.0
 
     def forget_back(self, index):
+        """Clear this robot's storage distance and the detour length it was not charged."""
         self.back[index] = None
         self.back_debt[index] = 0.0
 
@@ -250,6 +254,15 @@ def _robot_bonus(
     others,
     own_delivery,
 ):
+    """Shaped bonus for one robot, excluding the warehouse delivery payment.
+
+    A forward or backward that stays in place adds OBSTACLE. Carrying a
+    requested shelf pays for progress toward a goal; carrying any other shelf
+    pays for the walk back to storage and for putting it down. An empty robot
+    is paid for approaching and picking up its assigned shelf. A repeated stay,
+    a reversal, or a pace inside two cells then adds REPEAT_INEFFECTIVE, unless
+    this step picked up, stored, or delivered.
+    """
     px, py, was_carrying_requested, was_carrying = previous
     cx, cy, _now_carrying_requested, now_carrying = current
     bonus = 0.0

@@ -60,6 +60,7 @@ def show_warehouse():
         st.session_state["warehouse_speed"] = "Normal"
 
     def reset_view():
+        """Clear playback and close the before-and-after runners when the algorithm or seed changes."""
         st.session_state["warehouse_step"] = 0
         st.session_state["warehouse_playing"] = False
         st.session_state["warehouse_pending_steps"] = 0
@@ -162,6 +163,7 @@ def show_warehouse():
 
 
 def _tick(before, after, speed):
+    """Advance the untrained policy and the saved policy by one playback refresh."""
     seconds, steps = PLAYBACK[speed]
     runners = st.session_state.get("warehouse_runners")
     step = int(st.session_state.get("warehouse_step", 0))
@@ -220,6 +222,7 @@ def show_all_four():
         st.session_state["four_speed"] = "Normal"
 
     def reset_view():
+        """Clear playback and close the four policy runners when the episode seed changes."""
         st.session_state["four_step"] = 0
         st.session_state["four_playing"] = False
         st.session_state["four_pending_steps"] = 0
@@ -357,6 +360,7 @@ def _episodes_length(episodes):
 
 
 def _tick_four(names, episodes, speed):
+    """Advance the four saved-policy grids by one playback refresh."""
     seconds, steps = PLAYBACK[speed]
     runners = st.session_state.get("four_runners")
     step = int(st.session_state.get("four_step", 0))
@@ -428,6 +432,7 @@ def _step_four(length):
 
 
 def _draw_four(names, episodes, steps=0, seconds=0.0):
+    """Draw the four saved policies on one shared episode at the current step."""
     length = _episodes_length(episodes)
     st.slider(
         "Replay step", min_value=0, max_value=max(length, 1), key="four_step",
@@ -513,6 +518,7 @@ def _draw(before, after, steps=0, seconds=0.0):
 
 
 def _panel(title, episode, step, steps=0, seconds=0.0):
+    """One before-or-after grid, with reward, pickups, and deliveries through this step."""
     frames = episode["frames"]
     frame = frames[step]
     total_reward, pickups, deliveries = _score_so_far(episode, step)
@@ -548,6 +554,7 @@ def _panel(title, episode, step, steps=0, seconds=0.0):
 
 
 def _frame_caption(frame):
+    """Position, facing, load, and the last actions for each robot at this step."""
     lines = []
     for index, agent in enumerate(frame["agents"]):
         lines.append(
@@ -709,6 +716,7 @@ def _greedy_playback(agent, warehouse):
     greedy = agent.act_greedy
 
     def choose(observations):
+        """Greedy action from the saved policy, or the open path while that robot is stuck."""
         return guide.correct(observations, greedy(observations), warehouse)
 
     return choose
@@ -763,6 +771,7 @@ def _open_runners(algorithm, seed, weights_path, key, env_id=ENV_ID):
 
 
 def _start_runner(algorithm, seed, weights_path, stage, env_id=ENV_ID):
+    """Open one warehouse: the untrained policy before training, or the saved greedy policy after."""
     warnings.filterwarnings(
         "ignore",
         category=UserWarning,
@@ -801,6 +810,7 @@ def _chooser(algorithm, agent, stage, warehouse):
     greedy = stage == "after"
 
     def choose(observations, player=player, warehouse=warehouse, greedy=greedy):
+        """Actions for a layout other than the two-robot warehouse the networks were trained on."""
         return player(warehouse, observations, greedy=greedy)
 
     return choose
@@ -827,9 +837,11 @@ class _Runner:
         self.done = False
 
     def episode(self):
+        """Layout and frames recorded so far for this open warehouse."""
         return {"layout": self.layout, "frames": self.frames}
 
     def advance(self):
+        """Take one environment step and store the new robot and shelf positions."""
         if self.done:
             return
         warehouse = self.env.unwrapped
@@ -841,6 +853,7 @@ class _Runner:
             self.done = True
 
     def close(self):
+        """Close the warehouse kept open for playback."""
         self.env.close()
 
 
@@ -906,6 +919,7 @@ def record_episode(algorithm, seed, weights_path, weights_mtime, stage):
 
 
 def _snapshot(warehouse, actions, rewards=None):
+    """Robot positions, shelf requests, actions, and rewards at one environment step."""
     requested = set(warehouse.request_queue)
     return {
         "agents": [
@@ -1101,6 +1115,7 @@ def _add_unseen(add, frame, played):
 
 @st.cache_data(show_spinner=False)
 def shelf_codes_by_cell():
+    """Shelf ID for each storage column and row, from the shelf catalog."""
     return {(row["column"], row["row"]): row["code"] for row in read_shelves()}
 
 
@@ -1110,6 +1125,7 @@ def _shelf_codes(opening_frame):
 
 
 def _legend(agent_count):
+    """Color key for the robots, shelves, workstation, and sensors on the grids."""
     robots = "".join(
         f'<span><i style="--swatch:{ROBOT_COLORS[index]}"></i>Robot {index + 1}</span>'
         for index in range(agent_count)
@@ -1172,6 +1188,7 @@ def render(layout, frame, before=(), steps=0, seconds=0.0, *, target_code=None, 
     parts = []
 
     def add(kind, x, y, looks, inner="", fixed="", attrs=""):
+        """Place one grid piece in the picture and keep its motion across the played steps."""
         rule, style = _motion(looks, seconds)
         if rule:
             rules.append(rule)
